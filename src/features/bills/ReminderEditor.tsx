@@ -6,8 +6,8 @@ import type { Frequency, ReminderOccurrence, ReminderRule, ReminderState, SaveRe
 import type { ReminderEditorMode } from './BillsPage'
 import '../products/editor.css'
 import './bills.css'
-type Props = { state: ReminderState; occurrence?: ReminderOccurrence; rule?: ReminderRule; mode: ReminderEditorMode; onSave: (command: SaveReminderCommand) => string | undefined; onClose: () => void }
-export function ReminderEditor({ state, occurrence, rule, mode, onSave, onClose }: Props) {
+type Props = { state: ReminderState; occurrence?: ReminderOccurrence; rule?: ReminderRule; mode: ReminderEditorMode; onSave: (command: SaveReminderCommand) => string | undefined | Promise<string | undefined>; onClose: () => void; simulation?: boolean }
+export function ReminderEditor({ state, occurrence, rule, mode, onSave, onClose, simulation = true }: Props) {
   const [ruleId] = useState(() => rule?.id ?? crypto.randomUUID())
   const [description, setDescription] = useState(occurrence?.description ?? '')
   const [value, setValue] = useState(occurrence ? moneyInput(occurrence.amountCents) : '')
@@ -43,13 +43,18 @@ export function ReminderEditor({ state, occurrence, rule, mode, onSave, onClose 
       setErrors(next); document.getElementById('reminder-editor-' + Object.keys(next)[0])?.focus(); return
     }
     lock.current = true; setBusy(true); setErrors({})
-    timer.current = window.setTimeout(() => {
-      const error = scenario === 'error' ? 'Falha simulada. Nenhuma conta foi alterada; seus dados foram preservados.' : scenario === 'conflict' ? 'Versão conflitante simulada. Feche e reabra para revisar o lembrete atual.' : onSave(command)
-      if (error) { setErrors({form:error}); setBusy(false); lock.current = false }
-    }, 550)
+    const persist = async () => {
+      try {
+        const problem = simulation && scenario === 'error' ? 'Falha simulada. Nenhuma conta foi alterada; seus dados foram preservados.' : simulation && scenario === 'conflict' ? 'Versão conflitante simulada. Feche e reabra para revisar o lembrete atual.' : await onSave(command)
+        if (problem) setErrors({form:problem})
+      } catch (cause) { setErrors({form:cause instanceof Error ? cause.message : 'Não foi possível salvar o lembrete.'}) }
+      finally { setBusy(false); lock.current = false }
+    }
+    if (simulation) timer.current = window.setTimeout(() => { void persist() },550)
+    else void persist()
   }
   function error(key: string) { return errors[key] && <small className="editor-error" id={'reminder-error-' + key}>{errors[key]}</small> }
-  return <DemoDialog title={title} eyebrow="Agenda · demonstração em memória" onClose={onClose} locked={busy} className="catalog-dialog reminder-editor"><form noValidate onSubmit={(event) => { event.preventDefault(); save() }}><div className="reminder-editor-scroll"><fieldset className="editor-body" disabled={busy}>
+  return <DemoDialog title={title} eyebrow={simulation ? "Agenda · demonstração em memória" : "Agenda persistida"} onClose={onClose} locked={busy} className="catalog-dialog reminder-editor"><form noValidate onSubmit={(event) => { event.preventDefault(); save() }}><div className="reminder-editor-scroll"><fieldset className="editor-body" disabled={busy}>
     <p className="editor-hint">{postponed ? 'Adie somente esta ocorrência. A data original da recorrência será mantida.' : 'Uma conta para lembrar, sem pagamento bancário ou saída de caixa. Horários da loja em Brasília.'}</p>
     {occurrence && rule?.frequency !== 'once' && !postponed && <label>Aplicar alterações<select value={scope} onChange={(event) => { setScope(event.target.value as 'occurrence' | 'future'); setErrors({}) }}><option value="occurrence">Somente esta ocorrência</option>{rule?.active && <option value="future">Esta ocorrência e as futuras</option>}</select></label>}
     <label>Descrição · obrigatório<input id="reminder-editor-description" data-initial-focus={!postponed || undefined} value={description} maxLength={160} readOnly={postponed} aria-invalid={!!errors.description} aria-describedby={errors.description ? 'reminder-error-description' : undefined} onChange={(event) => { setDescription(event.target.value); setErrors({}) }} />{error('description')}</label>
@@ -58,7 +63,7 @@ export function ReminderEditor({ state, occurrence, rule, mode, onSave, onClose 
     {scope === 'occurrence' && rule?.frequency !== 'once' && <p className="editor-hint">{rule?.active ? 'A regra das próximas ocorrências permanece igual. Para alterá-la, escolha esta ocorrência e as futuras.' : 'A série está interrompida. A alteração vale somente para esta ocorrência e não retoma a série.'}</p>}
     <div className="reminder-preview"><p>{dueAt ? 'Lembrar em: ' + reminderWhen(dueAt) : 'Informe data e hora.'}</p>{nextAt && <p>Após resolver, próxima data da série: <strong>{reminderWhen(nextAt)}</strong>.</p>}{recurring && <p>Meses curtos usam o último dia disponível e preservam o dia original. Mudar a data para esta e as futuras define uma nova referência.</p>}<p>Resolver marca apenas a agenda. O caixa não será alterado.</p></div>
     {errors.form && <p className="editor-error" role="alert">{errors.form}</p>}{busy && <p role="status">Salvando lembrete simulado…</p>}
-    <p className="editor-hint">Demonstração em memória, com datas de 2000 a 2099. Recarregar apaga as alterações. Frequências propostas: diária, semanal, mensal e anual.</p>
-    <details className="demo-controls"><summary>Cenários do cadastro</summary><label>Resultado ao salvar<select value={scenario} onChange={(event) => setScenario(event.target.value)}><option value="normal">Sucesso</option><option value="error">Falha</option><option value="conflict">Versão conflitante</option></select></label></details>
+    {simulation ? <p className="editor-hint">Demonstração em memória, com datas de 2000 a 2099. Recarregar apaga as alterações. Frequências propostas: diária, semanal, mensal e anual.</p> : <p className="editor-hint">As alterações são gravadas no terminal e sincronizadas quando houver conexão. Resolver não confirma pagamento nem altera o caixa.</p>}
+    {simulation && <details className="demo-controls"><summary>Cenários do cadastro</summary><label>Resultado ao salvar<select value={scenario} onChange={(event) => setScenario(event.target.value)}><option value="normal">Sucesso</option><option value="error">Falha</option><option value="conflict">Versão conflitante</option></select></label></details>}
   </fieldset></div><footer><button className="sales-secondary" type="button" disabled={busy} onClick={onClose}>Cancelar</button><button className="sales-primary" disabled={busy}>{postponed ? 'Salvar adiamento' : 'Salvar lembrete'}</button></footer></form></DemoDialog>
 }

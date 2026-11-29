@@ -1,0 +1,450 @@
+import type { Context } from "./models";
+type Body = Record<string, unknown>;
+type Envelope = {
+  data?: Body;
+  meta?: {
+    request_id: string;
+    scope?: string;
+    as_of?: string;
+    next_cursor?: string | null;
+  };
+  error?: { code: string; retryable: boolean; field_errors?: unknown[] };
+};
+export class ServiceError extends Error {
+  code: string;
+  retryable: boolean;
+  constructor(code: string, retryable = false) {
+    super(
+      messages[code] ??
+        "Não foi possível concluir. Os dados e a intenção foram preservados; confira a conexão e tente novamente.",
+    );
+    this.code = code;
+    this.retryable = retryable;
+  }
+}
+const messages: Record<string, string> = {
+  AUTHENTICATION_REQUIRED: "Entre novamente para continuar.",
+  INVALID_CREDENTIALS: "Login ou senha inválidos.",
+  REMOTE_AUTH_FAILED: "Não foi possível entrar. Confira a conexão e tente novamente.",
+  IDENTITY_SERVER_UNAVAILABLE: "Não foi possível entrar. Confira a conexão e tente novamente.",
+  OFFLINE_DISABLED:
+    "O login offline está desativado. Conecte-se para entrar; os dados locais foram preservados.",
+  PERMISSION_DENIED: "Seu usuário não tem permissão para esta ação.",
+  DEVICE_INVITATION_REQUIRED: "Esta loja já possui outro PDV. Solicite um convite de pareamento ao administrador.",
+  DEVICE_RECOVERY_REQUIRED: "Este computador já foi registrado. Consulte o administrador para recuperar o pareamento.",
+  SYNC_REMOTE_UNAVAILABLE:
+    "Servidor indisponível. A operação local continua preservada.",
+  SERVICE_UNAVAILABLE:
+    "Serviço indisponível. Nenhum dado de exemplo foi carregado.",
+  PRODUCT_CODE_IN_USE:
+    "Este código interno já está cadastrado. Informe outro código.",
+  BARCODE_IN_USE: "Este código de barras já pertence a outro produto.",
+  INVALID_COMMAND: "Confira os campos informados e tente novamente.",
+  VERSION_CONFLICT:
+    "O cadastro mudou. Seus valores foram mantidos; revise a versão atual.",
+  PRODUCT_VERSION_CONFLICT:
+    "O produto mudou. Revise o catálogo antes de confirmar.",
+  CASH_SESSION_REQUIRED: "Abra o caixa deste terminal antes de vender.",
+  CATALOG_CONFIRMATION_PENDING: "A alteração ainda não foi atualizada neste terminal. Envie e atualize para conferir a confirmação.",
+  LOCAL_CATEGORY_CREATION_NOT_SUPPORTED: "Crie novas categorias na web. As categorias existentes podem ser editadas neste terminal.",
+  CASH_SESSION_CLOSED: "A sessão de caixa foi fechada. Confira o caixa atual.",
+  INSUFFICIENT_LOCAL_STOCK: "Saldo local insuficiente. Revise os itens.",
+  INTENTION_PENDING:
+    "Existe uma tentativa anterior pendente. Retome essa tentativa antes de alterar os valores.",
+  REPORT_OUT_OF_RANGE:
+    "O total ultrapassa a faixa suportada. Reduza o período.",
+};
+declare global {
+  interface Window {
+    venprox?: Readonly<Record<string, (body: Body) => Promise<Envelope>>>;
+  }
+}
+const queryString = (body: Body) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(body))
+    if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+  return q.size ? "?" + q : "";
+};
+export class Client {
+  private inFlight = new Map<string, number>();
+  visiblePending() {
+    return this.pending().filter(
+      (p) => !this.inFlight.has(String(p.body.intention_id)),
+    );
+  }
+  private beginIntention(id: string) {
+    this.inFlight.set(id, (this.inFlight.get(id) ?? 0) + 1);
+    this.intentionsChanged();
+  }
+  private endIntention(id: string) {
+    const left = (this.inFlight.get(id) ?? 1) - 1;
+    if (left) this.inFlight.set(id, left);
+    else this.inFlight.delete(id);
+    this.intentionsChanged();
+  }
+  private intentionVersion = 0;
+  private intentionListeners = new Set<() => void>();
+  subscribeIntentions = (listener: () => void) => {
+    this.intentionListeners.add(listener);
+    return () => {
+      this.intentionListeners.delete(listener);
+    };
+  };
+  intentionSnapshot = () => this.intentionVersion;
+  private intentionsChanged() {
+    this.intentionVersion++;
+    for (const listener of this.intentionListeners) listener();
+  }
+  label = "";
+  deviceCode = "";
+  private onAuthenticationRequired?: () => void;
+  setAuthenticationHandler(handler: (() => void) | undefined) {
+    this.onAuthenticationRequired = handler;
+  }
+  async reconcileDraftFailure() {
+    const item = this.pending().find((p) => p.key === "draft-save");
+    if (
+      !item ||
+      !["sales.createDraft", "sales.updateDraft"].includes(item.type)
+    )
+      return;
+    try {
+      const current = await this.call<{ draft: { version: number } }>(
+        "sales.getDraft",
+        { sale_id: item.body.sale_id },
+      );
+      if (
+        item.type === "sales.updateDraft" &&
+        current.draft.version === item.body.expected_version
+      )
+        this.remember(
+          "intents",
+          this.pending().filter(
+            (p) => p !== item && p.body.intention_id !== item.body.intention_id,
+          ),
+        );
+    } catch (error) {
+      if (
+        error instanceof ServiceError &&
+        error.code === "DRAFT_NOT_FOUND" &&
+        item.type === "sales.createDraft"
+      )
+        this.remember(
+          "intents",
+          this.pending().filter(
+            (p) => p.body.intention_id !== item.body.intention_id,
+          ),
+        );
+    }
+  }
+  readonly local: boolean;
+  context: Context | null = null;
+  private csrf = "";
+  private storage: Storage;
+  private native?: Window["venprox"];
+  private fetcher: typeof fetch;
+  constructor(
+    options: {
+      native?: Window["venprox"];
+      storage?: Storage;
+      fetcher?: typeof fetch;
+    } = {},
+  ) {
+    this.native = options.native;
+    this.local = Boolean(options.native);
+    this.storage = options.storage ?? window.localStorage;
+    this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+    this.csrf = this.storage.getItem("venprox.csrf") ?? "";
+  }
+  private key() {
+    if (!this.context) throw new ServiceError("AUTHENTICATION_REQUIRED");
+    return `venprox:${this.context.store_id}:${this.context.device_id ?? "web"}:${this.context.user_id}`;
+  }
+  remember<T>(key: string, value?: T): T | undefined {
+    const name = this.key() + ":" + key;
+    if (value !== undefined) {
+      this.storage.setItem(name, JSON.stringify(value));
+      if (key === "intents") this.intentionsChanged();
+    }
+    const raw = this.storage.getItem(name);
+    return raw ? (JSON.parse(raw) as T) : undefined;
+  }
+  forget(key: string) {
+    this.storage.removeItem(this.key() + ":" + key);
+  }
+  async call<T = Body>(type: string, body: Body = {}): Promise<T> {
+    const authenticatedContext = this.context;
+    let response: Envelope;
+    if (this.native) {
+      const fn = this.native[type];
+      if (!fn) throw new ServiceError("COMMAND_UNAVAILABLE");
+      try {
+        response = await fn(body);
+      } catch {
+        throw new ServiceError("SERVICE_UNAVAILABLE", true);
+      }
+    } else {
+      const route = this.route(type, body);
+      let r: Response;
+      try {
+        r = await this.fetcher(route.url, {
+          method: route.method,
+          credentials: "same-origin",
+          redirect: "error",
+          headers: {
+            ...(route.body ? { "content-type": "application/json" } : {}),
+            ...(route.method === "GET" ? {} : { "x-csrf-token": this.csrf }),
+            ...(typeof body.intention_id === "string"
+              ? { "idempotency-key": body.intention_id }
+              : {}),
+          },
+          ...(route.body ? { body: JSON.stringify(route.body) } : {}),
+          signal: AbortSignal.timeout(15000),
+        });
+        response = (await r.json()) as Envelope;
+      } catch {
+        throw new ServiceError("SERVICE_UNAVAILABLE", true);
+      }
+      if (!r.ok && !response.error)
+        throw new ServiceError("SERVICE_UNAVAILABLE", r.status >= 500);
+    }
+    if (response.error) {
+      if (
+        ["AUTHENTICATION_REQUIRED", "CSRF_REJECTED"].includes(
+          response.error.code,
+        ) &&
+        this.context === authenticatedContext
+      ) {
+        this.context = null;
+        this.onAuthenticationRequired?.();
+      }
+      throw new ServiceError(response.error.code, response.error.retryable);
+    }
+    if (
+      !response.data ||
+      typeof response.data !== "object" ||
+      !response.meta?.request_id
+    )
+      throw new ServiceError("CONTRACT_INVALID");
+    if (type === "sales.complete") {
+      const completion = response.data.completion as
+        { sale?: { id?: unknown } } | undefined;
+      if (typeof completion?.sale?.id !== "string")
+        throw new ServiceError("CONTRACT_INVALID");
+    }
+    if (["cash.open", "cash.close", "sales.reverse"].includes(type)) {
+      const key =
+        type === "cash.open"
+          ? "session"
+          : type === "cash.close"
+            ? "closure"
+            : "reversal";
+      const entity = response.data[key] as { id?: unknown } | undefined;
+      if (typeof entity?.id !== "string")
+        throw new ServiceError("CONTRACT_INVALID");
+    }
+    return {
+      ...response.data,
+      ...(response.meta.scope ? { scope: response.meta.scope } : {}),
+      ...(response.meta.as_of ? { as_of: response.meta.as_of } : {}),
+      ...(response.meta.next_cursor !== undefined
+        ? { next_cursor: response.meta.next_cursor }
+        : {}),
+    } as T;
+  }
+  async boot() {
+    if (!this.local && !this.csrf)
+      throw new ServiceError("AUTHENTICATION_REQUIRED");
+    const result = await this.call<{ context: Context }>(
+      this.local ? "auth.getContext" : "auth.me",
+    );
+    this.context = result.context;
+    const profile = this.remember<{ label?: unknown }>("profile");
+    this.label = typeof profile?.label === "string" ? profile.label : "";
+    if (this.local) {
+      const status = await this.call<{ code?: string }>("device.getStatus");
+      this.deviceCode = status.code ?? "";
+    }
+    return result.context;
+  }
+  async login(login: string, password: string) {
+    const result = await this.call<{
+      context: Context;
+      csrf_token?: string;
+      user?: { name: string };
+    }>("auth.loginOnline", { login, password });
+    this.context = result.context;
+    this.label = result.user?.name ?? login.trim();
+    this.remember("profile", { label: this.label });
+    if (this.local) {
+      const status = await this.call<{ code?: string }>("device.getStatus");
+      this.deviceCode = status.code ?? "";
+    }
+    if (result.csrf_token) {
+      this.csrf = result.csrf_token;
+      this.storage.setItem("venprox.csrf", this.csrf);
+    }
+    return result.context;
+  }
+  async logout() {
+    await this.call("auth.logout");
+    this.context = null;
+    this.csrf = "";
+    this.storage.removeItem("venprox.csrf");
+  }
+  pending() {
+    return (
+      this.remember<{ type: string; body: Body; key: string }[]>("intents") ??
+      []
+    );
+  }
+  async mutate<T = Body>(type: string, body: Body, key = type): Promise<T> {
+    const sensitive = (value: unknown): boolean =>
+      Boolean(
+        value &&
+        typeof value === "object" &&
+        Object.entries(value).some(
+          ([key, v]) =>
+            /password|credential|token|authorization/i.test(key) ||
+            sensitive(v),
+        ),
+      );
+    if (
+      type.startsWith("auth.") ||
+      type.startsWith("device.") ||
+      sensitive(body)
+    )
+      throw new ServiceError("SENSITIVE_INTENTION_REJECTED");
+    const list = this.pending(),
+      old = list.find((r) => r.key === key),
+      command = {
+        ...body,
+        ...(body.intention_id ? {} : { intention_id: crypto.randomUUID() }),
+      };
+    if (old) {
+      const { intention_id: _a, ...a } = old.body,
+        { intention_id: _b, ...b } = command;
+      if (old.type !== type || JSON.stringify(a) !== JSON.stringify(b))
+        throw new ServiceError("INTENTION_PENDING");
+      return this.retry<T>(old);
+    }
+    const item = { type, body: command, key };
+    const id = String(item.body.intention_id);
+    this.beginIntention(id);
+    try {
+      this.remember("intents", [...list, item]);
+      return await this.retry<T>(item);
+    } finally {
+      this.endIntention(id);
+    }
+  }
+  async retry<T = Body>(item: { type: string; body: Body; key: string }) {
+    const id = String(item.body.intention_id);
+    this.beginIntention(id);
+    try {
+      const result = await this.call<T>(item.type, item.body);
+      this.remember(
+        "intents",
+        this.pending().filter(
+          (r) => r.body.intention_id !== item.body.intention_id,
+        ),
+      );
+      return result;
+    } catch (error) {
+      const catalog =
+        /^(products|categories|customers)\.(create|update|proposeCreate|proposeUpdate|createMinimal)$/.test(
+          item.type,
+        );
+      const rejected = [
+        "INVALID_COMMAND",
+        "INVALID_TEXT",
+        "INVALID_PRODUCT_VALUE",
+        "INVALID_BARCODE",
+        "INVALID_EMAIL",
+        "PRODUCT_CODE_IN_USE",
+        "BARCODE_IN_USE",
+        "CATEGORY_UNAVAILABLE",
+        "VERSION_CONFLICT",
+      ];
+      // These explicit catalog rejections occur before commit or roll the complete transaction back.
+      // Uncertain responses and every financial intention remain persisted with their original ID/body.
+      if (
+        catalog &&
+        error instanceof ServiceError &&
+        rejected.includes(error.code) &&
+        this.context
+      )
+        this.remember(
+          "intents",
+          this.pending().filter(
+            (r) => r.body.intention_id !== item.body.intention_id,
+          ),
+        );
+      throw error;
+    } finally {
+      this.endIntention(id);
+    }
+  }
+  private route(
+    type: string,
+    b: Body,
+  ): { url: string; method: string; body?: Body } {
+    const get = (url: string, q: Body = {}) => ({
+        url: "/api/v1" + url + queryString(q),
+        method: "GET",
+      }),
+      post = (url: string, body: Body, method = "POST") => ({
+        url: "/api/v1" + url,
+        method,
+        body,
+      });
+    if (type === "auth.loginOnline") return post("/auth/login", b);
+    if (type === "auth.me") return get("/auth/me");
+    if (type === "auth.logout") return post("/auth/logout", {});
+    if (type === "admin.users") return get("/admin/users");
+    if (type === "admin.devices") return get("/admin/devices");
+    if (type === "admin.invitation")
+      return post("/admin/devices/invitations", {});
+    if (type === "admin.createUser")
+      return post("/admin/users", b.input as Body);
+    if (type === "admin.updateUser")
+      return post("/admin/users/" + b.id, b.input as Body, "PATCH");
+    if (type === "admin.revokeDevice")
+      return post("/admin/devices/" + b.id + "/revoke", b.input as Body);
+    if (type === "query.sales") return get("/sales", b.query as Body);
+    if (type === "query.sale") return get("/sales/" + b.id);
+    if (type === "query.reversals") return get(`/sales/${b.id}/reversals`);
+    if (type === "query.closure") return get(`/cash-sessions/${b.id}/closure`);
+    if (type === "query.summary")
+      return get("/reports/summary", b.query as Body);
+    if (type === "query.reportEvents")
+      return get("/reports/movements", b.query as Body);
+    if (type === "catalog.search")
+      return get("/" + b.entity_type, b.query as Body);
+    if (type === "catalog.get") return get("/" + b.entity_type + "/" + b.id);
+    if (type === "cash.listSessions")
+      return get("/cash-sessions", b.query as Body);
+    if (type === "cash.getSession") return get("/cash-sessions/" + b.id);
+    if (type === "cash.getMovements")
+      return get(`/cash-sessions/${b.id}/movements`, b.query as Body);
+    if (type === "stock.getBalances")
+      return get("/stock/balances", b.query as Body);
+    if (type === "stock.getMovements")
+      return get("/stock/movements", b.query as Body);
+    if (type === "settings.get") return get("/settings");
+    if (type === "recovery.backupStatus") return get("/admin/backups/status");
+    if (type === "sync.terminals") return get("/admin/sync-status");
+    if (type === "settings.change")
+      return post("/settings", b.input as Body, "PATCH");
+    const match = /^(products|categories|customers)\.(create|update)$/.exec(
+      type,
+    );
+    if (match)
+      return post(
+        "/" + match[1] + (match[2] === "update" ? "/" + b.id : ""),
+        b.input as Body,
+        match[2] === "update" ? "PATCH" : "POST",
+      );
+    throw new ServiceError("LOCAL_OPERATION_ONLY");
+  }
+}

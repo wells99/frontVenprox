@@ -1,4 +1,5 @@
-.app-shell { --sidebar-width: 176px; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); min-height: 100dvh; }
+.app-shell { --sidebar-width: 228.8px; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); min-height: 100dvh; }
+.app-shell--sale { grid-template-columns: minmax(0, 1fr); }
 .app-shell--collapsed { --sidebar-width: 64px; }
 .sidebar { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--color-sidebar); border-right: 1px solid var(--color-border); }
 .sidebar-header { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 14px; border-bottom: 1px solid var(--color-border); }
@@ -21,4 +22,4 @@
 .app-shell--collapsed .wordmark, .app-shell--collapsed .navigation-label, .app-shell--collapsed .brand-caption { display: none; }
 .skip-link { position: fixed; z-index: 10; left: 72px; top: 10px; transform: translateY(-180%); background: var(--color-accent-hover); color: var(--color-on-accent); padding: 10px 16px; border-radius: 4px; }
 .skip-link:focus { transform: translateY(0); }
-@media (max-width: 480px) { .app-shell:not(.app-shell--collapsed) { --sidebar-width: 164px; } .navigation-link { gap: 12px; padding-inline: 14px; } }
+@media (max-width: 480px) { .app-shell:not(.app-shell--collapsed) { --sidebar-width: 213.2px; } .navigation-link { gap: 12px; padding-inline: 14px; } }

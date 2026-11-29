@@ -1,0 +1,14 @@
+import { useState } from 'react';
+import type { Client } from '../services/client';
+import { formatTime } from '../services/models';
+type Summary={pending:number;local_seq:string;sequence_valid:boolean;schema_version:number};
+type Copy={copy_id:string;created_at:string;status:string;summary:Summary;encrypted:true};
+export function RecoveryPanel({client}:{client:Client}){
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[copy,setCopy]=useState<Copy>(),[summary,setSummary]=useState<Summary>(),[remote,setRemote]=useState<{last_backup:{created_at:string;verified:boolean}|null}>();
+ if(!client.context?.permissions.includes('recovery.manage')||!client.context.permissions.includes('users.manage'))return null;
+ const run=(action:()=>Promise<void>)=>{if(busy)return;setBusy(true);setMessage('');void action().catch((e:Error)=>setMessage(e.message)).finally(()=>setBusy(false))};
+ return <section className="real-notice" aria-label="Cópias e recuperação"><h2>Cópias e recuperação</h2><p>Intervalo desejado: 24 horas, ajustável na configuração do serviço. O software externo deve copiar as cópias concluídas, junto do manifesto. A chave precisa de guarda protegida separada. Sincronização e backup semanal do servidor não recuperam operações nunca recebidas.</p>
+ {client.local?<><button disabled={busy} onClick={()=>run(async()=>setSummary(await client.call<Summary>('recovery.inspect')))}>Inspecionar base local</button><button disabled={busy} onClick={()=>run(async()=>setCopy(await client.call<Copy>('recovery.prepareCopy')))}>Gerar cópia criptografada</button>{summary&&<p>Schema {summary.schema_version} · sequência {summary.local_seq} · {summary.pending} pendências · contador {summary.sequence_valid?'coerente':'exige recuperação'}.</p>}{copy&&<div><p>Cópia {copy.copy_id} · {formatTime(copy.created_at)} · {copy.status==='validated'?'restauração isolada conferida':'preparada; validar restauração'}.</p><button disabled={busy} onClick={()=>run(async()=>setCopy(await client.call<Copy>('recovery.validateCopy',{copy_id:copy.copy_id})))}>Validar em área isolada</button></div>}<p>Validar não substitui a base ativa. Promoção exige o procedimento administrativo, confronto de recibos e retirada da base original, preservando ambas as cópias.</p></>:<><button disabled={busy} onClick={()=>run(async()=>setRemote(await client.call('recovery.backupStatus')))}>Consultar backup remoto</button>{remote&&<p>{remote.last_backup?'Última cópia registrada: '+formatTime(remote.last_backup.created_at)+(remote.last_backup.verified?' · restauração verificada.':' · restauração ainda não comprovada.'):'Nenhuma cópia registrada por este sistema. O backup da hospedagem não pode ser confirmado por esta tela.'} A cópia externa permanece desconhecida até conferência operacional.</p>}</>}
+ {message&&<p role="alert">{message}</p>}{busy&&<p role="status">Preparando ou verificando cópia…</p>}
+ </section>;
+}

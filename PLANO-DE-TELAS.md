@@ -1,5 +1,16 @@
 # Venprox — ordem de construção do frontend
 
+**Decisão vigente D33 — 26/11/2026:** produtos, clientes, edição de categorias e política de estoque passam a salvar e disponibilizar numa ação para administrador conectado. Retomada sem conflito usa **Concluir salvamento** num clique; revisão explícita fica para conflitos reais e recuperação. [Registro de decisões](../docs/decisoes-e-pendencias.md).
+
+**B18/B19 — 26/11/2026:** T23 recebeu inspeção/cópia criptografada/validação isolada e estado de backup remoto por permissões reais. Pacote Electron para teste pessoal, com Node/SQLite distribuídos e instalador por usuário; critérios operacionais e recuperação apenas da nuvem continuam pendentes no registro backend. B15–B17 adiadas; nenhuma função desses módulos simula efeito financeiro no operacional.
+
+
+**Integração B14 — 25/11/2026:** a entrada padrão agora usa serviços reais HTTP (web) ou IPC restrito (Windows). Histórico/detalhe, venda/pagamento/confirmação local, caixa, catálogo/categorias, clientes mínimos, estoque, relatórios, configurações e envios foram conectados. A demonstração original continua disponível explicitamente por `?mode=demo`, sem fallback automático. Fiado, lembretes, comprovantes/impressão, fotos e recuperação completa aguardam B15–B18. Login offline permanece desativado e o envio automático depende da configuração privada do serviço (padrão false).
+
+A matriz de contratos, migração, testes e instruções de execução está no [registro local B14](../backVenprox/backdocs/14-consultas-relatorios-e-frontend.md). O host Electron de desenvolvimento foi integrado ao serviço Node/SQLite; instalador, assinatura/atualização e hardware seguem B19. Web usa cookies da mesma origem e não efetua escritas financeiras.
+
+**Registro histórico da construção visual (modo demo):**
+
 **Total inicial: 25 unidades de interface — 1 estrutura, 11 páginas, 12 modais/painéis e 1 assistente opcional.** Não são 25 páginas na barra lateral: existem **8 destinos principais**. T00 a T22 estão implementadas; o fluxo usa dados fictícios em memória. As demais continuam planejadas.
 
 ## Como se conectam
