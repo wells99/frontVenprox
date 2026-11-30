@@ -85,6 +85,9 @@ export type Payment = {
   change_cents: number;
 };
 export type Sale = {
+  payment_methods?: Method[];
+  item_preview?: {description:string;quantity_milli:number}[];
+  item_count?: number;
   id: string;
   number: string;
   device_id: string;
@@ -101,7 +104,7 @@ export type Sale = {
   payments?: Payment[];
   status?: "completed" | "reversed";
   reversed?: boolean;
-  sync_status: "pending" | "acknowledged" | "received";
+  sync_status: "pending" | "acknowledged" | "received" | "unknown";
 };
 export type Reversal = {
   reversal: {

@@ -1,5 +1,6 @@
 import { DemoDialog } from "../features/sales/DemoDialog";
 import { formatMoney, type Sale } from "../services/models";
+import { AppIcon } from "../ui/AppIcon";
 
 export function SaleSuccessDialog({
   sale,
@@ -18,11 +19,11 @@ export function SaleSuccessDialog({
       eyebrow="Pagamento confirmado · venda gravada"
       onClose={onClose}
     >
-      <div className="sale-dialog-body">
-        <p>
-          Venda {sale.number} · {formatMoney(sale.total_cents)}
-        </p>
-        <p>Venda feita com sucesso!!</p>
+      <div className="sale-dialog-body connected-confirmation">
+        <AppIcon name="check" size={28}/>
+        <strong>{formatMoney(sale.total_cents)}</strong>
+        <p>Venda {sale.number}</p>
+        <p>Venda gravada neste computador.</p>
       </div>
       <footer className="connected-sale-success-actions">
         <button data-initial-focus className="sales-primary" onClick={onNewSale}>

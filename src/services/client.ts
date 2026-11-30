@@ -28,7 +28,14 @@ const messages: Record<string, string> = {
   REMOTE_AUTH_FAILED: "Não foi possível entrar. Confira a conexão e tente novamente.",
   IDENTITY_SERVER_UNAVAILABLE: "Não foi possível entrar. Confira a conexão e tente novamente.",
   OFFLINE_DISABLED:
-    "O login offline está desativado. Conecte-se para entrar; os dados locais foram preservados.",
+    "Este terminal ainda não recebeu uma autorização offline. Conecte-se e entre online para prepará-lo.",
+  DEVICE_NOT_PAIRED: "Este computador precisa ser preparado com uma primeira entrada online.",
+  INVALID_OFFLINE_CREDENTIALS: "Login ou senha offline inválidos, ou usuário ainda não autorizado neste computador. Entre online para renovar o acesso.",
+  OFFLINE_AUTHORIZATION_EXPIRED: "A autorização offline venceu. Conecte-se e entre online para renovar o acesso por 7 dias.",
+  OFFLINE_AUTHORIZATION_INVALID: "Não foi possível validar a autorização deste terminal. Entre online para renovar o acesso.",
+  OFFLINE_RATE_LIMITED: "Muitas tentativas de entrada. Aguarde 5 minutos antes de tentar novamente.",
+  CLOCK_ROLLBACK_DETECTED: "Confira a data e a hora do Windows antes de entrar novamente.",
+  REMOTE_CONTRACT_INVALID: "O servidor retornou uma resposta inválida. Tente novamente ou solicite suporte.",
   PERMISSION_DENIED: "Seu usuário não tem permissão para esta ação.",
   DEVICE_INVITATION_REQUIRED: "Esta loja já possui outro PDV. Solicite um convite de pareamento ao administrador.",
   DEVICE_RECOVERY_REQUIRED: "Este computador já foi registrado. Consulte o administrador para recuperar o pareamento.",
@@ -39,6 +46,8 @@ const messages: Record<string, string> = {
   PRODUCT_CODE_IN_USE:
     "Este código interno já está cadastrado. Informe outro código.",
   BARCODE_IN_USE: "Este código de barras já pertence a outro produto.",
+  UNIT_HAS_MOVEMENTS: "A unidade de um produto com movimentos de estoque não pode ser alterada.",
+  CATEGORY_UNAVAILABLE: "A categoria selecionada não está disponível. Atualize o cadastro e selecione uma categoria ativa.",
   INVALID_COMMAND: "Confira os campos informados e tente novamente.",
   VERSION_CONFLICT:
     "O cadastro mudou. Seus valores foram mantidos; revise a versão atual.",
@@ -97,6 +106,15 @@ export class Client {
   }
   label = "";
   deviceCode = "";
+  sessionExpiresAt = "";
+  offlineExpiresAt = "";
+  offlineEnabled = false;
+  private async deviceStatus() {
+    const status = await this.call<{ code?: string; offline_enabled?: boolean; offline_expires_at?: string }>("device.getStatus");
+    this.deviceCode = status.code ?? "";
+    this.offlineEnabled = status.offline_enabled ?? false;
+    this.offlineExpiresAt = status.offline_expires_at ?? "";
+  }
   private onAuthenticationRequired?: () => void;
   setAuthenticationHandler(handler: (() => void) | undefined) {
     this.onAuthenticationRequired = handler;
@@ -255,31 +273,34 @@ export class Client {
   async boot() {
     if (!this.local && !this.csrf)
       throw new ServiceError("AUTHENTICATION_REQUIRED");
-    const result = await this.call<{ context: Context }>(
+    const result = await this.call<{ context: Context; session_expires_at?: string }>(
       this.local ? "auth.getContext" : "auth.me",
     );
     this.context = result.context;
+    this.sessionExpiresAt = result.session_expires_at ?? result.context.expires_at;
     const profile = this.remember<{ label?: unknown }>("profile");
     this.label = typeof profile?.label === "string" ? profile.label : "";
-    if (this.local) {
-      const status = await this.call<{ code?: string }>("device.getStatus");
-      this.deviceCode = status.code ?? "";
-    }
+    if (this.local) await this.deviceStatus();
     return result.context;
   }
   async login(login: string, password: string) {
-    const result = await this.call<{
+    type LoginResult = {
       context: Context;
+      session_expires_at?: string;
       csrf_token?: string;
       user?: { name: string };
-    }>("auth.loginOnline", { login, password });
+    };
+    let result: LoginResult;
+    try { result = await this.call<LoginResult>("auth.loginOnline", { login, password }); }
+    catch (error) {
+      if (!this.local || !(error instanceof ServiceError) || error.code !== "IDENTITY_SERVER_UNAVAILABLE") throw error;
+      result = await this.call<LoginResult>("auth.loginOffline", { login, password });
+    }
     this.context = result.context;
+    this.sessionExpiresAt = result.session_expires_at ?? result.context.expires_at;
     this.label = result.user?.name ?? login.trim();
     this.remember("profile", { label: this.label });
-    if (this.local) {
-      const status = await this.call<{ code?: string }>("device.getStatus");
-      this.deviceCode = status.code ?? "";
-    }
+    if (this.local) await this.deviceStatus();
     if (result.csrf_token) {
       this.csrf = result.csrf_token;
       this.storage.setItem("venprox.csrf", this.csrf);
@@ -289,6 +310,8 @@ export class Client {
   async logout() {
     await this.call("auth.logout");
     this.context = null;
+    this.sessionExpiresAt = "";
+    this.offlineExpiresAt = "";
     this.csrf = "";
     this.storage.removeItem("venprox.csrf");
   }

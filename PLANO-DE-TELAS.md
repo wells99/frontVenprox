@@ -1,5 +1,15 @@
 # Venprox — ordem de construção do frontend
 
+**Vendas e ícone — 30/11/2026:** T01 conectada com busca global (mínimo 3 caracteres), pagamento, ordenação, ícones e prévias de itens/operador. Envio sem consulta remota por venda; página de 50 registros. Ícone Windows em múltiplas resoluções, login sem texto fixo de offline e acabamento de comprovante/selects. [Checklist](../CHECKLIST-2026-11-30-vendas-e-icone.md) · [Execução e entrega](../docs/vendas-icone-execucao.md). Backend autorizado e ZIP Render incluído, sem migração SQL.
+
+**Clientes e login — 29/11/2026:** botão Selecionar compacto, busca que fecha ao escolher, hover de remoção e login com health antecipado e Lembrar optativo. [Checklist](../CHECKLIST-2026-11-29-clientes-e-login.md) · [Execução](../docs/clientes-login-execucao.md).
+
+**Atualização de interação — 29/11/2026:** busca com 3 caracteres, resultados sob demanda na venda, seleção por clique/duplo clique/setas, foco do campo completo, pesos maiores e seta de retorno. [Checklist](../CHECKLIST-2026-11-29-buscas-e-listas.md) · [Execução](../docs/buscas-listas-execucao.md).
+
+**Atualização posterior D39 — 29/11/2026:** login offline ativado por solicitação do responsável, com concessão de 7 dias e sessões de 1–24 horas. Configurações mostram a origem e os dois vencimentos; a demo continua explícita e sem autenticação real. [Checklist](../CHECKLIST-2026-11-29-login-offline.md) · [Execução](../docs/login-offline-execucao.md). A entrega visual abaixo é o registro anterior.
+
+**Andamento — 29/11/2026:** atualização visual T00–T24 implementada e verificada no escopo definido, com recursos futuros sinalizados, funcionalidades atuais preservadas e login offline desativado. Backend sem alterações. [Checklist](../CHECKLIST-2026-11-29-interface-electron-demo.md) · [Execução](../docs/interface-electron-demo-execucao.md) · [Evidências por tela](../docs/interface-electron-demo-evidencias.md). **Entrega concluída:** build 0.1.0-1795981155003, instalador gerado somente ao final e testado instalado/reinstalado em QA isolado. Nenhum deploy ou migração necessário; backend distribuído idêntico ao anterior. Os registros datados abaixo são históricos.
+
 **Decisão vigente D33 — 26/11/2026:** produtos, clientes, edição de categorias e política de estoque passam a salvar e disponibilizar numa ação para administrador conectado. Retomada sem conflito usa **Concluir salvamento** num clique; revisão explícita fica para conflitos reais e recuperação. [Registro de decisões](../docs/decisoes-e-pendencias.md).
 
 **B18/B19 — 26/11/2026:** T23 recebeu inspeção/cópia criptografada/validação isolada e estado de backup remoto por permissões reais. Pacote Electron para teste pessoal, com Node/SQLite distribuídos e instalador por usuário; critérios operacionais e recuperação apenas da nuvem continuam pendentes no registro backend. B15–B17 adiadas; nenhuma função desses módulos simula efeito financeiro no operacional.
@@ -117,4 +127,3 @@ Verificação desta entrega em 20/11/2026: build TypeScript/Vite e lint aprovado
 Documentação principal em [docs/LEIA-ME.md](../docs/LEIA-ME.md), [frontend](../docs/frontend.md), [decisões](../docs/decisoes-e-pendencias.md) e [imagens](../LayoutPrograma/). Os 8 guias gerais continuam em docs; as especificações locais desta pasta são um detalhamento autorizado para desenvolver por tela.
 
 Base de ferramentas: [React](https://react.dev/learn) e [Vite](https://vite.dev/guide/). A escolha inicial segue o guia existente; não decide a camada desktop/servidor. Autorização atual: iniciar frontend e navegação; não implantar, integrar bancos ou conectar serviços.
-

@@ -1,5 +1,30 @@
 # Testes preservados do frontend
 
+**Login offline — 29/11/2026:** execute `node tests/visual-journey.mjs --offline-login` para a jornada Electron/SQLite/DPAPI/IPC com concessão assinada de 7 dias, reinício, senha incorreta, entrada sem rede, venda e envio posterior. Evidências em `artifacts/login-offline-2026-11-29`. O instalador só é gerado ao final; sua validação isolada usa `tests/test-offline-installer.ps1`. [Checklist](../../CHECKLIST-2026-11-29-login-offline.md).
+
+**Atualização — 29/11/2026:** 74 testes do frontend aprovados na atualização visual do Electron. As expectativas antigas de confirmação remota do catálogo foram revistas para D37: gravação local, sem envio síncrono; revisão explícita e idempotência continuam cobertas. [Checklist](../../CHECKLIST-2026-11-29-interface-electron-demo.md) · [Evidências](../../docs/interface-electron-demo-evidencias.md). Os números e roteiros de simulação abaixo registram a entrega visual anterior.
+
+Os novos testes de integração usam o host Electron e SQLite/IPC reais com servidor de QA controlado. Não usam `.env` da loja, não precisam de MySQL e não geram instalador. Requerem Node 24.16, dependências instaladas e builds do frontend e do serviço local disponíveis.
+
+Execute nesta pasta de projeto (`front-Venprox`):
+
+```powershell
+node tests/visual-journey.mjs
+node tests/visual-journey.mjs --scale=1.25
+node tests/visual-journey.mjs --scale=1.5
+node tests/first-run.mjs
+```
+
+As escalas 125%/150% usam métricas emuladas do Chromium e conferem o `devicePixelRatio`; não mudam o DPI do Windows. Perfil, SQLite e servidor de QA são temporários e separados da instalação real. Capturas e provas ficam em `../artifacts/interface-demo-2026-11-29/`. `--baseline` é reservado à comparação com o pacote estável arquivado e deve ser usado com `VENPROX_PACKAGE_DIRECTORY` apontando para aquele pacote; não o confundir com o código atual.
+
+Após o **único empacotamento final**, o teste de instalador é:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test-visual-installer.ps1
+```
+
+Ele usa a opção isolada já prevista no instalador, confere hashes de todos os arquivos instalados, testa primeiro uso/reabertura e a jornada no pacote efetivamente instalado, reinstala e desinstala o ambiente de QA. Compara configuração e registro reais antes/depois e não cria atalhos reais do usuário. Não executar empacotamento como pré-requisito de cada tela; esta atualização só produz EXE após concluir a implementação.
+
 As pastas de testes e de capturas foram mantidas para revisão futura, conforme solicitado. Os testes usam dados fictícios e não acessam serviços ou arquivos de uma loja.
 
 Execute dentro de `front-Venprox`:
@@ -44,3 +69,15 @@ São 50 testes de modelo nesta entrega: caixa, clientes/fiado, estoque, lembrete
 Conferidos 1366×768, 1920×1080 e largura de 375 px. Página sem excesso de largura; modal com conteúdo rolável e ações acessíveis. Escala física do Windows e periféricos precisam de conferência presencial.
 
 Capturas preservadas em `../artifacts/t23-envios.jpg`, `../artifacts/t24-recuperacao.jpg` e `../artifacts/t24-conclusao.jpg`. As evidências anteriores também foram mantidas. A simulação não valida sincronização, backup, restauração, autenticação ou durabilidade reais.
+
+## Buscas e listas — 29/11/2026
+
+`node tests/visual-journey.mjs --search-lists` estende a jornada offline com contagem de chamadas IPC, mínimo de 3 caracteres, ausência de catálogo inicial, resultado/seleção de cliente, duplo clique e setas nas listas. Evidências em `artifacts/buscas-listas-2026-11-29`. A instrumentação fica somente no processo de QA; nenhuma senha é registrada. `tests/test-buscas-installer.ps1` valida a instalação/reinstalação/desinstalação isoladas do pacote final e chama os runners com esse modo. [Execução](../../docs/buscas-listas-execucao.md).
+
+## Clientes e login — 29/11/2026
+
+`node tests/visual-journey.mjs --login-ux` verifica botão compacto/fechamento da busca, ausência de paginação, hover do X, GET health antecipado sem bloquear formulário, recusa de salvar antes de autenticar, dados lembrados criptografados, preenchimento após reiniciar e exclusão ao desmarcar. Inclui a jornada offline e de buscas anterior. Evidências em `artifacts/clientes-login-2026-11-29`. Instalação isolada: `tests/test-clientes-login-installer.ps1`. Teste nativo de DPAPI/escopo/remoção e health: `backVenprox/tests/login-preferences.test.ts`.
+
+## Histórico de Vendas e ícone — 30/11/2026
+
+`node tests/visual-journey.mjs --history-ux` inclui os modos anteriores e verifica busca global por número/produto/operador, foco durante pesquisa, pagamento misto com ícone, ausência de resultados para outro meio, ordenação, prévia de itens, espaço do Papel e chevron de selects. Evidências em `artifacts/vendas-2026-11-30`. `tests/test-history-installer.ps1` instala/reinstala em QA isolado, verifica hashes e ícones dos dois atalhos criados apenas no diretório de QA, executa a jornada instalada e desinstala preservando configuração/registro reais. Backend: `tests/history-performance.test.ts` usa 5.001 vendas/20.004 itens e verifica cursores, escopo, filtros e três consultas por página; `tests/reads.test.ts` verifica também a API/MySQL reais. [Execução](../../docs/vendas-icone-execucao.md).

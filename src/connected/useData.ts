@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 export function useData<T>(
   load: () => Promise<T>,
   key: string | number,
-  options: { keepPreviousData?: boolean } = {},
+  options: { keepPreviousData?: boolean; enabled?: boolean } = {},
 ) {
   const execute = useEffectEvent(load),
     [version, refresh] = useState(0),
@@ -13,6 +13,7 @@ export function useData<T>(
       error?: string;
     }>({});
   useEffect(() => {
+    if (options.enabled === false) return;
     let active = true;
     execute()
       .then((data) => {
@@ -30,7 +31,8 @@ export function useData<T>(
     return () => {
       active = false;
     };
-  }, [key, version, options.keepPreviousData]);
+  }, [key, version, options.keepPreviousData, options.enabled]);
+  if (options.enabled === false) return { data: undefined, error: undefined, loading: false, reload: () => refresh(n=>n+1) };
   return state.key === key && state.version === version
     ? { ...state, loading: false, reload: () => refresh((n) => n + 1) }
     : {

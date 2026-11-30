@@ -16,6 +16,28 @@ test('B14 rejeição de rascunho é reconciliada por versão e não apaga fato f
 
 test('B14 senha/credencial nunca entra na intenção persistida',async()=>{const cache=storage(),client=new Client({storage:cache});client.context=context;for(const body of [{password:'Laboratory-only-123!'},{input:{device_credential:'Laboratory-only-123!'}}])await assert.rejects(client.mutate('admin.createUser',body),e=>e.code==='SENSITIVE_INTENTION_REJECTED');assert.equal(client.pending().length,0);assert.equal(cache.values.size,0)})
 
+test('entrada offline automática somente na indisponibilidade da identidade nativa; senha não é persistida',async()=>{
+  const cache=storage(),calls=[],offline={...context,authorization_origin:'offline'};
+  const client=new Client({storage:cache,native:{
+    'auth.loginOnline':async()=>{calls.push('online');return {error:{code:'IDENTITY_SERVER_UNAVAILABLE',retryable:true}}},
+    'auth.loginOffline':async body=>{calls.push('offline');assert.equal(body.password,'Unstored-password-123!');return {data:{context:offline,session_expires_at:'2026-11-29T20:00:00.000Z'},meta:{request_id:'test'}}},
+    'device.getStatus':async()=>({data:{code:'CX01',offline_enabled:true,offline_expires_at:'2026-12-06T19:00:00.000Z'},meta:{request_id:'test'}}),
+  }});
+  assert.equal((await client.login('qa','Unstored-password-123!')).authorization_origin,'offline');
+  assert.deepEqual(calls,['online','offline']);assert.equal(client.sessionExpiresAt,'2026-11-29T20:00:00.000Z');assert.equal(client.offlineExpiresAt,'2026-12-06T19:00:00.000Z');
+  assert.equal([...cache.values.values()].some(value=>value.includes('Unstored-password')||value.includes('authorization')),false);
+})
+
+test('negações online, resposta inválida e falha de IPC não permitem entrada offline',async()=>{
+  for(const code of ['INVALID_CREDENTIALS','PERMISSION_DENIED','REMOTE_AUTH_FAILED','REMOTE_CONTRACT_INVALID','SERVICE_UNAVAILABLE']){
+    let offlineCalls=0;
+    const client=new Client({storage:storage(),native:{'auth.loginOnline':async()=>({error:{code,retryable:false}}),'auth.loginOffline':async()=>{offlineCalls++;return {data:{context},meta:{request_id:'test'}}}}});
+    await assert.rejects(client.login('qa','wrong'),error=>error.code===code);assert.equal(offlineCalls,0);assert.equal(client.context,null);
+  }
+  let calls=0;const web=new Client({storage:storage(),fetcher:async()=>{calls++;throw new Error('down')}});
+  await assert.rejects(web.login('qa','password'),error=>error.code==='SERVICE_UNAVAILABLE');assert.equal(calls,1);
+})
+
 test('cadastro rejeitado por código duplicado preserva campos e permite nova intenção corrigida; rede incerta preserva a original',async()=>{let reject=true,uncertain=false;const sent=[],client=new Client({native:{'products.proposeCreate':async body=>{sent.push(structuredClone(body));if(uncertain)throw new Error('lost');if(reject)return {error:{code:'PRODUCT_CODE_IN_USE',retryable:false}};return {data:{intention_id:body.intention_id},meta:{request_id:'test'}}}},storage:storage()});client.context=context;await assert.rejects(client.mutate('products.proposeCreate',{input:{internal_code:'USED'}},'catalog:products:new'),e=>e.code==='PRODUCT_CODE_IN_USE');assert.equal(client.pending().length,0);reject=false;await client.mutate('products.proposeCreate',{input:{internal_code:'NEW'}},'catalog:products:new');assert.notEqual(sent[0].intention_id,sent[1].intention_id);uncertain=true;await assert.rejects(client.mutate('products.proposeCreate',{input:{internal_code:'UNCERTAIN'}},'catalog:products:new'));assert.equal(client.pending().length,1);const saved=structuredClone(client.pending()[0]);await assert.rejects(client.mutate('products.proposeCreate',{input:{internal_code:'CHANGED'}},'catalog:products:new'),e=>e.code==='INTENTION_PENDING');assert.deepEqual(client.pending()[0],saved)})
 
 test('intenção em voo fica durável sem deslocar o checkout; falha incerta torna visível a mesma tentativa',async()=>{let release;const client=new Client({native:{'sales.complete':()=>new Promise((_,reject)=>{release=()=>reject(new Error('lost'))})},storage:storage()});client.context=context;const attempt=client.mutate('sales.complete',{input:{}},'sale-complete');assert.equal(client.pending().length,1);assert.equal(client.visiblePending().length,0);release();await assert.rejects(attempt);assert.equal(client.visiblePending().length,1);assert.deepEqual(client.visiblePending(),client.pending())})

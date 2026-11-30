@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   lazy,
@@ -7,8 +8,10 @@ import {
   Component,
   type ReactNode,
 } from "react";
+import { useListNavigation } from "./useListNavigation";
 import { navigation } from "../navigation";
 import { AppIcon } from "../ui/AppIcon";
+import { UpcomingFeature } from "./presentation";
 import { Client } from "../services/client";
 import type { Context } from "../services/models";
 import { Checkout } from "./Checkout";
@@ -73,6 +76,9 @@ export default function ConnectedApp() {
   );
 }
 function OperationalApp() {
+  useListNavigation();
+  const loginEdited=useRef(false);
+  const [remember,setRemember]=useState(false);
   const [client] = useState(() => new Client({ native: window.venprox })),
     [context, setContext] = useState<Context | null>(null),
     [starting, setStarting] = useState(true),
@@ -118,6 +124,16 @@ function OperationalApp() {
       client.setAuthenticationHandler(undefined);
     };
   }, [client]);
+  useEffect(()=>{
+    if(context){loginEdited.current=false;return;}
+    if(!client.local)return;
+    let alive=true;
+    void client.call('auth.warmup').catch(()=>{});
+    void client.call<{remember:boolean;login?:string;password?:string}>('auth.getRemembered').then(saved=>{
+      if(alive&&!loginEdited.current){setRemember(saved.remember);setLogin(saved.login??'');setPassword(saved.password??'')}
+    }).catch(()=>{});
+    return()=>{alive=false};
+  },[client,context]);
   useEffect(() => {
     document.title = "Venprox — " + active.label;
   }, [active.label]);
@@ -133,11 +149,7 @@ function OperationalApp() {
       <main className="real-login">
         <h1>Venprox</h1>
         <p>{client.local ? "Entrar no terminal Windows" : "Entrar na loja"}</p>
-        <p className="real-coverage">
-          {client.local
-            ? "O acesso offline permanece desativado. Os registros locais são preservados."
-            : "A web consulta o consolidado recebido e administra cadastros. Venda e caixa são operados no terminal."}
-        </p>
+        {!client.local&&<p className="real-coverage">A web consulta o consolidado recebido e administra cadastros. Venda e caixa são operados no terminal.</p>}
         {failure && (
           <p role="alert" className="real-error">
             {failure}
@@ -151,7 +163,9 @@ function OperationalApp() {
               setFailure("");
               void client
                 .login(login, password)
-                .then((c) => {
+                .then(async (c) => {
+                  if(client.local&&c.authorization_origin==='online'&&!client.offlineExpiresAt)setNotice('Entrada online concluída, mas o acesso offline não foi preparado. Mantenha a conexão e entre novamente para renovar a autorização. Confira a validade em Configurações → Terminal.');
+                  if(client.local)try{await client.call('auth.saveRemembered',remember?{remember:true,login,password}:{remember:false})}catch{setNotice('Entrada concluída, mas não foi possível atualizar os dados lembrados neste computador.')}
                   setPassword("");
                   setContext(c);
                 })
@@ -165,7 +179,7 @@ function OperationalApp() {
                 autoFocus
                 autoComplete="username"
                 value={login}
-                onChange={(e) => setLogin(e.target.value)}
+                onChange={(e) => {loginEdited.current=true;setLogin(e.target.value)}}
                 required
               />
             </label>
@@ -175,11 +189,12 @@ function OperationalApp() {
                 type="password"
                 autoComplete="current-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {loginEdited.current=true;setPassword(e.target.value)}}
                 required
                 maxLength={128}
               />
             </label>
+            {client.local&&<label className="remember-login"><input type="checkbox" checked={remember} onChange={event=>{loginEdited.current=true;const checked=event.target.checked;setRemember(checked);if(!checked)void client.call('auth.saveRemembered',{remember:false}).catch(()=>{setRemember(true);setFailure('Não foi possível apagar os dados lembrados. Tente novamente.')})}}/>Lembrar neste computador</label>}
             <button className="sales-primary" disabled={busy}>
               {busy ? "Entrando…" : paired || !client.local ? "Entrar" : "Entrar e preparar primeiro terminal"}
             </button>
@@ -258,10 +273,7 @@ function OperationalApp() {
     );
   else if (active.id === "clientes")
     content = route.includes("/fiado") ? (
-      <p className="real-notice">
-        O histórico de fiado será conectado na B15. Os registros de demonstração
-        estão disponíveis somente no modo demonstração.
-      </p>
+      <section className="real-page"><header className="real-heading"><h1>Fiado do cliente</h1><a href="#/clientes">Voltar aos clientes</a></header><p className="real-coverage">O controle de fiado está em preparação.</p><UpcomingFeature name="Fiado" description="O histórico, os ajustes e os recebimentos de fiado ainda não estão disponíveis nesta versão. Nenhum saldo ou movimento será registrado."/></section>
     ) : (
       <CatalogView client={client} kind="customers" />
     );
@@ -278,10 +290,7 @@ function OperationalApp() {
     content = <ReportsView client={client} />;
   else if (active.id === "configuracoes")
     content = route.includes("/recuperacao") ? (
-      <p className="real-notice">
-        Recuperação completa será conectada na B18. Nenhuma ação de apagar dados
-        está habilitada.
-      </p>
+      <section className="real-page"><header className="real-heading"><h1>Recuperação de dados</h1><a href="#/configuracoes/envios">Voltar ao suporte</a></header><p className="real-coverage">As ferramentas de cópia e validação continuam disponíveis em Envios e suporte.</p><UpcomingFeature name="Assistente de recuperação" description="O assistente completo de recuperação ainda está em preparação. As ferramentas atuais de inspeção, cópia e validação isolada continuam disponíveis em Envios e suporte."/></section>
     ) : (
       <SettingsView client={client} route={route} />
     );
@@ -322,6 +331,7 @@ function OperationalApp() {
           {navigation.map((n) => (
             <a
               href={"#/" + n.id}
+              onClick={()=>window.scrollTo(0,0)}
               key={n.id}
               className={
                 "navigation-link" +
@@ -338,27 +348,11 @@ function OperationalApp() {
         </nav>
         <div className="sidebar-footer">
           <span className="brand-symbol">V</span>
-          <span className="brand-caption">Venprox</span>
+          <span className="brand-caption" title={(client.deviceCode||'')+' · '+(client.label||'Usuário autenticado')}><strong>{client.label||"Usuário autenticado"}</strong><small>{client.local?"Terminal Windows":"Consolidado da loja"}{client.deviceCode?" · "+client.deviceCode:""}</small></span>
+          <button className="sidebar-logout" title="Sair" onClick={()=>{void client.logout().then(()=>setContext(null)).catch((e:Error)=>setNotice(e.message))}}>Sair</button>
         </div>
       </aside>}
       <main className="workspace" id="conteudo" tabIndex={-1}>
-        {!dedicatedSale&&<div className="real-topbar">
-          <span>
-            {client.local ? "Terminal Windows" : "Consolidado da loja"} ·
-            {client.deviceCode && <span>{client.deviceCode} · </span>}
-            {client.label || "Usuário autenticado"}
-          </span>
-          <button
-            onClick={() => {
-              void client
-                .logout()
-                .then(() => setContext(null))
-                .catch((e: Error) => setNotice(e.message));
-            }}
-          >
-            Sair
-          </button>
-        </div>}
         {notice && (
           <p className="real-notice" role="status">
             {notice}

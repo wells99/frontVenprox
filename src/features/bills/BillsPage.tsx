@@ -18,7 +18,7 @@ export function BillsPage({ active, route, state, now, blocked, reveal, onAction
   const appliedReveal = useRef(0)
   const search = useRef<HTMLInputElement>(null)
   const source = scenario === 'empty' ? [] : state.occurrences
-  const filtered = source.filter((item) => reminderStatus(item, now) === tab && normalize(item.description).includes(normalize(query.trim()))).sort((a,b) => tab === 'resolved' ? (b.resolvedAt ?? '').localeCompare(a.resolvedAt ?? '') : a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id))
+  const filtered = source.filter((item) => reminderStatus(item, now) === tab && normalize(item.description).includes(normalize(query.trim().length>=3?query.trim():''))).sort((a,b) => tab === 'resolved' ? (b.resolvedAt ?? '').localeCompare(a.resolvedAt ?? '') : a.dueAt.localeCompare(b.dueAt) || a.id.localeCompare(b.id))
   const pages = Math.max(1, Math.ceil(filtered.length / 6))
   const currentPage = Math.min(page,pages)
   const visible = filtered.slice((currentPage - 1) * 6, currentPage * 6)

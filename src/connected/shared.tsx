@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DemoDialog } from "../features/sales/DemoDialog";
 import { formatTime } from "../services/models";
 export function Load({
@@ -48,15 +48,17 @@ export function FormDialog({
   onSubmit,
   onClose,
   description,
+  preview,
 }: {
   title: string;
   fields: Field[];
   onSubmit: (values: Record<string, string>) => Promise<void>;
   onClose: () => void;
   description?: string;
+  preview?: (values:Record<string,string>)=>ReactNode;
 }) {
   const [values, setValues] = useState<Record<string, string>>(() =>
-      Object.fromEntries(fields.map((f) => [f.key, f.value ?? ""])),
+      Object.fromEntries(fields.map((f) => [f.key, f.value ?? f.options?.[0]?.value ?? ""])),
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -97,6 +99,7 @@ export function FormDialog({
               {field.label}
               {field.options ? (
                 <select
+                  aria-label={field.label}
                   data-initial-focus={index === 0 ? "" : undefined}
                   disabled={busy}
                   required={!field.optional}
@@ -113,6 +116,7 @@ export function FormDialog({
                 </select>
               ) : (
                 <input
+                  aria-label={field.label}
                   data-initial-focus={index === 0 ? "" : undefined}
                   disabled={busy}
                   required={!field.optional}
@@ -134,6 +138,7 @@ export function FormDialog({
               {error}
             </p>
           )}
+          {preview&&<div className="form-preview">{preview(values)}</div>}
           {busy && <p role="status">Salvando neste terminal…</p>}
         </div>
         <footer>

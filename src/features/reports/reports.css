@@ -7,7 +7,7 @@
 .report-cards { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin: 20px 0 12px; }
 .report-cards article { border: 1px solid var(--color-border); border-radius: 7px; padding: 18px; background: var(--color-surface); }
 .report-cards article:first-child { border-color: var(--color-selected-border); background: var(--color-selected); }
-.report-cards h2 { font-size: 12px; font-weight: 500; margin: 0 0 12px; color: var(--color-text-secondary); }
+.report-cards h2 { font-size: 12px; font-weight: 600; margin: 0 0 12px; color: var(--color-text-secondary); }
 .report-cards strong { font-size: 24px; color: var(--color-heading); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .report-cards p { font-size: 10px; color: var(--color-text-muted); margin: 10px 0 0; line-height: 1.6; }
 .reports-cost-note { background: var(--color-surface-muted); padding: 14px; font-size: 11px; line-height: 1.8; border-radius: 5px; color: var(--color-text-secondary); }

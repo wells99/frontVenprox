@@ -2,6 +2,7 @@ import type { SVGProps } from 'react'
 
 // Único catálogo de desenhos. Trocar um símbolo aqui atualiza todas as telas.
 const shapes = {
+  arrowLeft: <path d="M20 12H4m7-7-7 7 7 7" />,
   menu: <path d="M5 7h14M5 12h14M5 17h14" />,
   sales: <><circle cx="12" cy="12" r="9" /><path d="M15 8.5h-4.5a2 2 0 0 0 0 4H13a2 2 0 0 1 0 4H8.5M12 6v12" /></>,
   customers: <><circle cx="12" cy="7" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></>,

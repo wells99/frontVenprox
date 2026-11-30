@@ -5,15 +5,15 @@
 .sidebar-header { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 0 14px; border-bottom: 1px solid var(--color-border); }
 .menu-toggle { display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; padding: 0; color: var(--color-text-secondary); border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .menu-toggle:hover { background: var(--color-sidebar-hover); }
-.wordmark { font-size: 17px; font-weight: 650; letter-spacing: -.5px; color: var(--color-text); }
+.wordmark { font-size: 17px; font-weight: 800; letter-spacing: -.5px; color: var(--color-text); }
 .navigation { display: flex; flex: 1; min-height: 0; overflow-y: auto; flex-direction: column; padding-top: 8px; }
 .navigation-link { display: flex; align-items: center; flex-shrink: 0; gap: 16px; min-height: 48px; padding: 8px 18px; border-left: 3px solid transparent; color: var(--color-text); text-decoration: none; font-size: 13px; line-height: 1.35; }
 .navigation-link:hover { background: var(--color-sidebar-hover); }
-.navigation-link.is-active { border-left-color: var(--color-accent); background: var(--color-sidebar-selected); color: var(--color-heading); font-weight: 600; }
+.navigation-link.is-active { border-left-color: var(--color-accent); background: var(--color-sidebar-selected); color: var(--color-heading); font-weight: 700; }
 .navigation-link svg { flex-shrink: 0; }
 .navigation-link--settings { margin-top: auto; border-top: 1px solid var(--color-border); }
 .sidebar-footer { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 13px 18px; border-top: 1px solid var(--color-border); }
-.brand-symbol { display: grid; place-items: center; width: 26px; height: 26px; flex-shrink: 0; background: var(--color-accent); color: var(--color-on-accent); border-radius: 6px; font-size: 16px; font-weight: 750; }
+.brand-symbol { display: grid; place-items: center; width: 26px; height: 26px; flex-shrink: 0; background: var(--color-accent); color: var(--color-on-accent); border-radius: 6px; font-size: 16px; font-weight: 900; }
 .brand-caption { color: var(--color-text-muted); font-size: 12px; }
 .workspace { min-width: 0; min-height: 100dvh; background: var(--color-surface); outline: none; }
 .app-shell--collapsed .navigation-link { justify-content: center; padding-inline: 0; }

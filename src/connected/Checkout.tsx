@@ -18,6 +18,7 @@ import {
   type DemoPayment,
 } from "../features/sales/PaymentDialog";
 import { Load, FormDialog } from "./shared";
+import { AppIcon } from "../ui/AppIcon";
 type Line = {
   id: string;
   product_id: string | null;
@@ -42,18 +43,18 @@ export function Checkout({
   onDone: (id: string) => void;
 }) {
   const [query, setQuery] = useState(""),
-    [customerQuery, setCustomerQuery] = useState(""),
-    [customerAfter, setCustomerAfter] = useState<string>();
-  const productTerm = useDebouncedValue(query),
-    customerTerm = useDebouncedValue(customerQuery);
+    [customerQuery, setCustomerQuery] = useState("");
+  const customerSearch = useRef<HTMLDetailsElement>(null);
+  const productTerm = useDebouncedValue(query.trim(), 250),
+    customerTerm = useDebouncedValue(customerQuery.trim(), 250);
   const products = useData(
     () =>
       client.call<Page<Product>>("catalog.search", {
         entity_type: "products",
-        query: { active: true, limit: 100, q: productTerm },
+        query: { active: true, limit: 30, q: productTerm },
       }),
     productTerm,
-    { keepPreviousData: true },
+    { enabled: query.trim().length >= 3 && productTerm === query.trim() },
   );
   const customers = useData(
     () =>
@@ -63,11 +64,10 @@ export function Checkout({
           active: true,
           limit: 100,
           q: customerTerm,
-          ...(customerAfter ? { after: customerAfter } : {}),
         },
       }),
-    customerTerm + ":" + customerAfter,
-    { keepPreviousData: true },
+    customerTerm,
+    { enabled: customerQuery.trim().length >= 3 && customerTerm === customerQuery.trim() },
   );
   const data = useData(async () => {
       const [current, settings] = await Promise.all([
@@ -432,7 +432,7 @@ export function Checkout({
       <div className="checkout-main">
         <header className="checkout-header">
           <h1>Nova venda</h1>
-          <a href="#/vendas">Voltar ao histórico</a>
+          <a href="#/vendas"><AppIcon name="arrowLeft" size={18}/>Voltar ao histórico</a>
         </header>
         <Load {...data} />
         <form
@@ -446,6 +446,8 @@ export function Checkout({
             Buscar produto
             <input
               ref={search}
+              type="search"
+              placeholder="Nome, código ou código de barras"
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -491,7 +493,7 @@ export function Checkout({
             }
             onClick={() => setManual(true)}
           >
-            Item avulso
+            <AppIcon name="add" size={16}/> Item avulso
           </button>
         </form>
         <div
@@ -499,7 +501,7 @@ export function Checkout({
           role="status"
           aria-live="polite"
         >
-          {products.error ? (
+          {query.trim().length < 3 ? "Digite pelo menos 3 caracteres para buscar produtos." : products.error ? (
             <span role="alert">
               {products.error}{" "}
               <button type="button" onClick={products.reload}>
@@ -519,34 +521,39 @@ export function Checkout({
             {error}
           </p>
         )}
-        <div className="catalog-list">
+        {query.trim().length >= 3 && <div className="catalog-list">
+          <div className="catalog-list-heading"><span>Produtos disponíveis neste terminal</span><span>Duplo clique ou Enter adiciona · ↑ ↓ selecionam</span></div>
           {found.slice(0, 30).map((p, i) => (
             <button
               type="button"
               key={p.id}
               className={
-                "catalog-result" + (i === highlight ? " highlighted" : "")
+                "catalog-result operational-result" + (i === highlight ? " highlighted" : "")
               }
-              onClick={() => add(p)}
+              onClick={() => setSelected(i)}
+              onDoubleClick={() => add(p)}
+              onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();add(p)}else if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();const next=Math.max(0,Math.min(found.length-1,i+(event.key==="ArrowDown"?1:-1)));setSelected(next);(event.currentTarget.parentElement?.querySelectorAll("button")[next] as HTMLButtonElement)?.focus()}}}
             >
               <span>
                 <strong>{p.name}</strong>
                 <small>{p.internal_code}</small>
               </span>
               <b>{formatMoney(p.price_cents)}</b>
+              <AppIcon name="add" size={18}/>
             </button>
           ))}
-        </div>
+        </div>}
         {products.data?.next_cursor && (
           <p>Refine a busca no catálogo para localizar outros produtos.</p>
         )}
-        <h2>Itens da venda</h2>
-        <table className="real-table">
+        <div className="cart-heading"><h2>Itens da venda <span>{lines.length}</span></h2></div>
+        {lines.length>0&&<div className="cart-scroll"><table className="cart-table">
           <thead>
             <tr>
               <th>Produto</th>
               <th>Quantidade</th>
               <th>Preço unitário</th>
+              <th>Total</th>
               <th>Ação</th>
             </tr>
           </thead>
@@ -579,47 +586,37 @@ export function Checkout({
                   />
                 </td>
                 <td>{formatMoney(l.price_cents)}</td>
+                <td>{formatMoney(Math.round(l.price_cents*l.quantity_milli/1000))}</td>
                 <td>
                   <button
+                    className="remove-item"
+                    aria-label={'Remover '+l.description}
                     onClick={() => setLines(lines.filter((v) => v.id !== l.id))}
                   >
-                    Remover
+                    <AppIcon name="close" size={16}/>
                   </button>
                 </td>
               </tr>
             ))}
           </tbody>
-        </table>
-        {!lines.length && <p>Busque um produto ou adicione um item avulso.</p>}
+        </table></div>}
+        {!lines.length&&<div className="cart-empty"><AppIcon name="cart" size={42}/><h3>Sua venda começa aqui</h3><p>Busque um produto ou adicione um item avulso.</p></div>}
       </div>
-      <aside className="checkout-summary">
+      <aside className="checkout-summary" aria-label="Resumo da venda">
         <p className="real-coverage">
           {data.data?.settings.store.stock_policy === "require_stock"
             ? "Estoque estrito somente neste terminal."
             : "Estoque permissivo; avulsos permitidos."}
         </p>
-        <p>
-          {data.data?.session
+        <div className="draft-heading"><strong>{lines.length} {lines.length===1?'item':'itens'}</strong><span>{lines.reduce((sum,line)=>sum+line.quantity_milli/1000,0)} unidades</span><small>{data.data?.session
             ? "Sessão " + data.data.session.id.slice(0, 8)
-            : "Abra o caixa para continuar"}
-        </p>
-        <label>
-          Buscar cliente pelo nome
-          <input
-            value={customerQuery}
-            onChange={(e) => {
-              setCustomerQuery(e.target.value);
-              setCustomerAfter(undefined);
-            }}
-          />
-        </label>
-        <Load {...customers} />
+            : "Abra o caixa para continuar"}</small></div>
         <label>
           Cliente opcional <kbd>F5</kbd>
           <select
             ref={customerRef}
             value={customer}
-            onChange={(e) => setCustomer(e.target.value)}
+            onChange={(e) => {setCustomer(e.target.value);if(customerSearch.current)customerSearch.current.open=false}}
           >
             <option value="">Sem cliente</option>
             {customer &&
@@ -636,23 +633,17 @@ export function Checkout({
             ))}
           </select>
         </label>
-        <div className="real-actions">
-          <button
-            disabled={!customerAfter}
-            onClick={() => setCustomerAfter(undefined)}
-          >
-            Primeiros clientes
-          </button>
-          <button
-            disabled={!customers.data?.next_cursor}
-            onClick={() => setCustomerAfter(customers.data!.next_cursor!)}
-          >
-            Próximos clientes
-          </button>
-        </div>
+        <details ref={customerSearch} className="checkout-customer-search"><summary>Buscar cliente pelo nome</summary>
+          <label>Nome do cliente<input value={customerQuery} onChange={event=>{setCustomerQuery(event.target.value)}}/></label>
+          {customerQuery.trim().length < 3 ? <p>Digite pelo menos 3 caracteres para buscar clientes.</p> : <><Load {...customers}/>
+          {customers.data && <><table className="real-table customer-search-results"><caption>Clientes encontrados</caption><tbody>{customers.data.items.map(c=><tr key={c.id}><td>{c.name}</td><td><button className="sales-secondary" data-row-open aria-label={'Selecionar cliente '+c.name} onClick={()=>{setCustomer(c.id);if(customerSearch.current)customerSearch.current.open=false;customerRef.current?.focus()}}>Selecionar</button></td></tr>)}</tbody></table>{!customers.data.items.length&&<p>Nenhum cliente encontrado.</p>}</>}
+          </>}
+        </details>
         <label>
           Observações <kbd>F4</kbd>
           <textarea
+            placeholder="Adicionar uma observação"
+            rows={3}
             ref={noteRef}
             value={note}
             maxLength={2000}
@@ -677,16 +668,17 @@ export function Checkout({
         </label>
         <div className="draft-totals">
           <div>
-            <span>Subtotal confirmado</span>
-            <strong>{formatMoney(draft?.totals.subtotal_cents)}</strong>
+            <span>Subtotal</span>
+            <strong>{lines.length&&!draft?'Calculando…':formatMoney(lines.length?draft?.totals.subtotal_cents:0)}</strong>
           </div>
-          <div>
-            <span>Total confirmado</span>
-            <strong>{formatMoney(draft?.totals.total_cents)}</strong>
+          <div><span>Desconto</span><span>− {formatMoney(lines.length?draft?.totals.discount_cents:0)}</span></div>
+          <div className="draft-grand-total">
+            <span>Total</span>
+            <strong>{lines.length&&!draft?'Calculando…':formatMoney(lines.length?draft?.totals.total_cents:0)}</strong>
           </div>
         </div>
         <button
-          className="sales-primary"
+          className="sales-primary checkout-conclude"
           disabled={busy || !lines.length}
           onClick={() => void pay()}
         >
@@ -733,3 +725,4 @@ export function Checkout({
     </section>
   );
 }
+

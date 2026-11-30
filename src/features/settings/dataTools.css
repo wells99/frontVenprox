@@ -11,7 +11,7 @@
 .data-metrics dd { font-size: 18px; color: var(--color-heading); margin-top: 12px; }
 .data-action { border-top: 1px solid var(--color-border); padding-top: 12px; margin-top: 20px; }
 .data-notice { font-size: 12px; line-height: 1.8; padding: 12px; background: var(--color-selected); }
-.data-support summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+.data-support summary { cursor: pointer; font-size: 14px; font-weight: 700; }
 .data-support label { display: grid; gap: 10px; font-size: 12px; }
 .data-support textarea { width: 100%; box-sizing: border-box; resize: vertical; border: 1px solid var(--color-border); background: var(--color-surface-subtle); color: var(--color-text); border-radius: 5px; padding: 12px; font: inherit; line-height: 1.8; }
 .data-dialog { max-height: calc(100dvh - 32px); overflow: hidden; }
@@ -29,7 +29,7 @@
 .recovery-steps li { padding: 10px 14px; background: var(--color-surface-muted); border-radius: 5px; color: var(--color-text-muted); font-size: 12px; }
 .recovery-steps li[aria-current=step] { color: var(--color-accent); background: var(--color-selected); }
 .recovery-origins { padding: 0; border: 0; margin: 0 0 22px; min-width: 0; }
-.recovery-origins legend { font-size: 18px; font-weight: 600; margin-bottom: 18px; color: var(--color-heading); }
+.recovery-origins legend { font-size: 18px; font-weight: 700; margin-bottom: 18px; color: var(--color-heading); }
 .recovery-origins > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
 .recovery-origins label { border: 1px solid var(--color-border); background: var(--color-surface); padding: 20px 16px; border-radius: 7px; display: flex; align-items: start; gap: 10px; cursor: pointer; }
 .recovery-origins label.is-selected { border-color: var(--color-accent); background: var(--color-selected); }
