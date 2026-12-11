@@ -444,7 +444,7 @@ export function Checkout({
         >
           <label>
             Buscar produto
-            <input
+            <input maxLength={120}
               ref={search}
               type="search"
               placeholder="Nome, código ou código de barras"
@@ -634,7 +634,7 @@ export function Checkout({
           </select>
         </label>
         <details ref={customerSearch} className="checkout-customer-search"><summary>Buscar cliente pelo nome</summary>
-          <label>Nome do cliente<input value={customerQuery} onChange={event=>{setCustomerQuery(event.target.value)}}/></label>
+          <label>Nome do cliente<input maxLength={120} value={customerQuery} onChange={event=>{setCustomerQuery(event.target.value)}}/></label>
           {customerQuery.trim().length < 3 ? <p>Digite pelo menos 3 caracteres para buscar clientes.</p> : <><Load {...customers}/>
           {customers.data && <><table className="real-table customer-search-results"><caption>Clientes encontrados</caption><tbody>{customers.data.items.map(c=><tr key={c.id}><td>{c.name}</td><td><button className="sales-secondary" data-row-open aria-label={'Selecionar cliente '+c.name} onClick={()=>{setCustomer(c.id);if(customerSearch.current)customerSearch.current.open=false;customerRef.current?.focus()}}>Selecionar</button></td></tr>)}</tbody></table>{!customers.data.items.length&&<p>Nenhum cliente encontrado.</p>}</>}
           </>}
@@ -652,7 +652,7 @@ export function Checkout({
         </label>
         <label>
           Desconto (R$) <kbd>F3</kbd>
-          <input
+          <input maxLength={20}
             ref={discountRef}
             disabled={!client.context?.permissions.includes("sales.discount")}
             value={discount}

@@ -79,7 +79,7 @@ export function collectReminderNotices(occurrences: ReminderOccurrence[], now: s
 export type SaveReminderCommand = { ruleId: string; occurrenceId?: string; mode: 'create' | 'edit' | 'postpone'; scope: 'occurrence' | 'future'; description: string; amountCents: number; dueAt: string; frequency: Frequency; interval: number; expectedVersion?: number; expectedRuleVersion?: number; at: string }
 export function validateReminderSave(state: ReminderState, command: SaveReminderCommand): string | undefined {
   if (!['create','edit','postpone'].includes(command.mode) || !['occurrence','future'].includes(command.scope) || !command.ruleId.trim()) return 'Dados do lembrete inválidos.'
-  if (!command.description.trim() || command.description.trim().length > 160) return 'Informe uma descrição com até 160 caracteres.'
+  if (!command.description.trim() || command.description.trim().length > 100) return 'Informe uma descrição com até 100 caracteres.'
   if (!Number.isSafeInteger(command.amountCents) || command.amountCents < 0 || command.amountCents > 999999999) return 'Informe um valor válido, inclusive zero, com até duas casas decimais e sem separador de milhar.'
   if (!validReminderDate(command.dueAt) || !validReminderDate(command.at)) return 'Informe data e hora válidas entre 2000 e 2099.'
   if (!Object.hasOwn(frequencyLabels, command.frequency) || !Number.isInteger(command.interval) || command.interval < 1 || command.interval > 365) return 'Selecione uma frequência e um intervalo inteiro entre 1 e 365.'

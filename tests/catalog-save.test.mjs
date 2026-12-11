@@ -16,6 +16,7 @@ function fixture(){
     'products.proposeUpdate':async body=>save(body,body.input.expected_version),
     'customers.createMinimal':async body=>{state.customerMinimal=true;return save(body,0,'customers');},
     'customers.proposeUpdate':async body=>save(body,body.input.expected_version,'customers'),
+    'categories.proposeCreate':async body=>save(body,0,'categories'),
     'categories.proposeUpdate':async body=>save(body,body.input.expected_version,'categories'),
     'settings.change':async body=>save(body,body.input.expected_version,'settings'),
     'sync.requestRetry':async()=>{state.calls.push('sync');if(state.offline)throw Error('unavailable');if((state.remote.size||state.customerMinimal)&&!state.replicaStuck)state.confirmed=true;return {};},
@@ -103,9 +104,12 @@ test('política de estoque mantém versão e escopo local sem confirmação sín
   assert.deepEqual(state.saved[0].input,change);assert.deepEqual(state.calls,['save']);assert.equal(state.remote.size,0);
 });
 
-test('criação de categoria local continua recusada antes de qualquer mutação',async()=>{
-  const {client,state}=fixture();await assert.rejects(saveCatalogChange(client,'categories',{input:{name:'Nova'}},'new'),error=>error.code==='LOCAL_CATEGORY_CREATION_NOT_SUPPORTED');
-  assert.equal(state.calls.length,0);assert.equal(client.pending().length,0);
+test('categoria local salva offline com intenção estável após resposta perdida',async()=>{
+  const {client,state}=fixture();state.offline=true;state.loseSaveResponse=true;
+  await assert.rejects(saveCatalogChange(client,'categories',{input:{name:'Nova'}},'new'));
+  const frozen=structuredClone(client.pending()[0]);
+  assert.equal(await saveCatalogChange(client,'categories',{input:{name:'Nova'}},'new'),'Categoria salva neste terminal.');
+  assert.equal(state.saved.length,1);assert.equal(state.saved[0].intention_id,frozen.body.intention_id);assert.equal(client.pending().length,0);
 });
 
 test('cliente com resposta perdida mantém UUID e intenção na nova tentativa',async()=>{

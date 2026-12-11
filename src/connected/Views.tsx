@@ -6,7 +6,8 @@ import { canConfirmCatalog, confirmCatalogProposal } from "../services/catalog-s
 import { RecoveryPanel } from "./RecoveryPanel";
 import { useData, useDebouncedValue } from "./useData";
 import { periodForDays } from "../services/period";
-import { useEffect, useRef, useState } from "react";
+import { syncManually } from "../services/manual-sync";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ServiceError } from "../services/client";
 import type { Reversal } from "../services/models";
 import { SettingsPanel } from "./SettingsPanel";
@@ -41,7 +42,7 @@ const methodNames = {
 };
 const currency = (n: number | null | undefined) =>
   n == null ? "" : (n / 100).toFixed(2).replace(".", ",");
-const movementNames:Record<string,string>={opening:'Abertura',supply:'Suprimento',withdrawal:'Sangria',sale:'Venda',refund:'Restituição',credit_receipt:'Recebimento de fiado'};
+const movementNames:Record<string,string>={opening:'Abertura',supply:'Suprimento',withdrawal:'Sangria',sale:'Venda',refund:'Restituição',credit_receipt:'Recebimento de fiado',credit_reversal:'Reversão de recebimento de fiado'};
 function historyPeriod(from:string,to:string){if(!from&&!to)return {};const period=periodForDays(from||to,to||from,'UTC');return {from:period.from,to:period.to}}
 export function SalesView({
   client,
@@ -50,12 +51,11 @@ export function SalesView({
   client: Client;
   route: string;
 }) {
-  const [saved] = useState(() =>
-      client.remember<{ after?: string; period: string; device: string; status?:string; until?:string; session?:string; q?:string; payment?:string; sort?:string }>(
-      "sales-filters",
-    ),
-  );
-  const [search,setSearch]=useState(saved?.q??''),[paymentFilter,setPaymentFilter]=useState(saved?.payment??''),[order,setOrder]=useState(saved?.sort??'newest');
+  const [refreshing,setRefreshing]=useState(false),[syncNotice,setSyncNotice]=useState('');
+  const refreshController=useRef<AbortController|undefined>(undefined);
+  useEffect(()=>()=>refreshController.current?.abort(),[]);
+  const [search,setSearch]=useState(''),[paymentFilter,setPaymentFilter]=useState(''),[order,setOrder]=useState('newest');
+  useEffect(() => { client.forget('sales-filters'); }, [client]);
   const searchTerm=useDebouncedValue(search.trim(),250);
   const restoredHistoryFocus=useRef(false);
   const confirmed = route.includes("/confirmacao/"),
@@ -65,12 +65,12 @@ export function SalesView({
         ? route.split("/")[4]
         : undefined,
     detailId = confirmed ? undefined : id,
-    [after, setAfter] = useState<string | undefined>(saved?.after),
-    [period, setPeriod] = useState(saved?.period ?? ""),
-    [until,setUntil]=useState(saved?.until??''),
-    [device, setDevice] = useState(saved?.device ?? ""),
-    [status,setStatus]=useState(saved?.status??''),
-    [session,setSession]=useState(saved?.session??''),
+    [after, setAfter] = useState<string | undefined>(undefined),
+    [period, setPeriod] = useState(""),
+    [until,setUntil]=useState(''),
+    [device, setDevice] = useState(""),
+    [status,setStatus]=useState(''),
+    [session,setSession]=useState(''),
     [reverse, setReverse] = useState(false),
     data = useData<
       | Page<Sale>
@@ -96,7 +96,7 @@ export function SalesView({
               },
             }),
       route + ":" + after + ":" + period + ":" + until + ":" + device + ":" + status + ":" + session+":"+searchTerm+":"+paymentFilter+":"+order,
-      {enabled:Boolean(detailId)||search.trim()===''||search.trim().length>=3&&searchTerm===search.trim()},
+      {keepPreviousData:!detailId,enabled:Boolean(detailId)||search.trim()===''||search.trim().length>=3&&searchTerm===search.trim()},
     ),
     completed = useData<{
       sale: Sale;
@@ -114,9 +114,6 @@ export function SalesView({
         : Promise.resolve(null),
       confirmed ? "completed:" + id : "completed:none",
     );
-  useEffect(() => {
-    client.remember("sales-filters", { after, period, until, device, status, session, q:search,payment:paymentFilter,sort:order });
-  }, [client, after, period, until, device, status, session, search,paymentFilter,order]);
   const sessions=useData(()=>!id&&client.context?.permissions.includes('sales.read')?client.call<Page<Session>>('cash.listSessions',{query:{limit:100}}):Promise.resolve({items:[]} as Page<Session>),'history:sessions:'+id);
   useEffect(()=>{
     if(id)return;
@@ -127,6 +124,18 @@ export function SalesView({
     detail = result && "sale" in result ? result : undefined,
     list = result && "items" in result ? result : undefined,
     completedSale = completed.data?.sale;
+  const reloadHistory=useEffectEvent(()=>data.reload());
+  const pendingVisible=Boolean(list?.items.some(sale=>sale.sync_status==='pending'));
+  useEffect(()=>{
+    if(id||!client.local||!pendingVisible)return;
+    const timer=window.setInterval(()=>reloadHistory(),5000);return()=>window.clearInterval(timer);
+  },[client,id,pendingVisible]);
+  function refreshHistory(){
+    data.reload();
+    if(!client.local||id||refreshing)return;
+    const controller=new AbortController();refreshController.current=controller;setRefreshing(true);setSyncNotice('');
+    void syncManually(client,controller.signal).then(status=>{if(!controller.signal.aborted)setSyncNotice(status.pending?'Ainda há operações pendentes. Confira Envios e suporte.':'Envio conferido. Histórico atualizado.');}).catch((error:unknown)=>{if(!controller.signal.aborted)setSyncNotice(error instanceof Error?error.message:'Não foi possível conferir o envio.');}).finally(()=>{if(!controller.signal.aborted){setRefreshing(false);data.reload();}});
+  }
   useEffect(() => {
     if (!id && list && !restoredHistoryFocus.current) {
       restoredHistoryFocus.current=true;
@@ -161,7 +170,7 @@ export function SalesView({
           As vendas são realizadas no aplicativo Windows.
         </p>
       )}
-      <Load {...data} />
+      <Load {...data} loading={data.loading && !data.data} />
       {result && <Coverage scope={result.scope} as_of={result.as_of} />}
       <div className="real-filters">
         {!id && (
@@ -186,7 +195,7 @@ export function SalesView({
             {!client.local && (
               <label>
                 Terminal (UUID, opcional)
-                <input
+                <input maxLength={36}
                   value={device}
                   onChange={(e) => {
                     setAfter(undefined);
@@ -197,8 +206,9 @@ export function SalesView({
             )}
           </>
         )}
-        <button onClick={data.reload}>Atualizar</button>
+        <button disabled={refreshing} onClick={refreshHistory}>{refreshing?'Atualizando…':'Atualizar'}</button>
       </div>
+      {syncNotice&&<p role="status">{syncNotice}{client.local&&<>{' '}<a href="#/configuracoes/envios">Envios e suporte</a></>}</p>}
       {list && <HistoryTable order={order} onOrder={value=>{setOrder(value);setAfter(undefined)}} client={client} list={list} after={after} onAfter={setAfter} />}
       {detail && (
         <>
@@ -287,6 +297,8 @@ export function SalesView({
                 Ver movimentos da restituição no caixa
               </a>
             </div>
+          ) : detail.sale.credit_entry_id && detail.sale.customer_id ? (
+            <a className="sales-secondary" href={'#/clientes/'+detail.sale.customer_id+'/fiado'}>Reverter pelo fiado do cliente</a>
           ) : (
             client.local &&
             client.context?.permissions.includes("sales.reverse") && (
@@ -456,7 +468,7 @@ export function CashView({ client, route }: { client: Client; route: string }) {
       </header>
       <p className="operational-section-description">Controle o dinheiro da gaveta e acompanhe os recebimentos por meio.</p>
       <nav className="cash-tabs" aria-label="Seções do caixa"><button aria-pressed={!past} disabled={!client.local} onClick={()=>{setCashTab('current');setSelected(undefined);setOriginId(undefined)}}>Caixa atual</button><button aria-pressed={past} onClick={()=>setCashTab('history')}>Caixas anteriores</button></nav>
-      <Load {...data} />
+      <Load {...data} loading={data.loading && !data.data} />
       {d && (
         <>
           {actionError && (
@@ -479,6 +491,7 @@ export function CashView({ client, route }: { client: Client; route: string }) {
               ) : (
                 <>
                   <strong>Sessão atual: {d.current.id.slice(0, 8)}</strong>
+                  <div className="cash-session-actions">
                   {client.context?.permissions.includes("cash.adjust") && (
                     <>
                       <button onClick={() => setAction("supply")}>
@@ -509,6 +522,7 @@ export function CashView({ client, route }: { client: Client; route: string }) {
                       Conferir e fechar
                     </button>
                   )}
+                  </div>
                 </>
               )}
             </div>
@@ -593,7 +607,7 @@ export function CashView({ client, route }: { client: Client; route: string }) {
                       withdrawal: "Sangria",
                       sale: "Venda",
                       refund: "Restituição",
-                      credit_receipt: "Recebimento de fiado",
+                      credit_receipt: "Recebimento de fiado",credit_reversal:"Reversão de recebimento de fiado",
                     }).map(([key, label]) => (
                       <option value={key} key={key}>
                         {label}
@@ -842,7 +856,7 @@ export function StockView({ client }: { client: Client }) {
           Movimentos
         </button>
       </div>
-      <Load {...data} />
+      <Load {...data} loading={data.loading && !data.data} />
       {data.data && (
         <>
           <Coverage scope={data.data.scope} as_of={data.data.as_of} />
@@ -1038,7 +1052,7 @@ export function ReportsView({ client }: { client: Client }) {
         </label>
         <label>
           Fuso do período
-          <input
+          <input maxLength={100}
             required
             value={zone}
             onChange={(e) => setZone(e.target.value)}
@@ -1051,7 +1065,7 @@ export function ReportsView({ client }: { client: Client }) {
           {periodError}
         </p>
       )}
-      <Load {...data} />
+      <Load {...data} loading={data.loading && !data.data} />
       {data.data && (
         <>
           <Coverage scope={data.data.scope} as_of={data.data.as_of} />
@@ -1198,7 +1212,7 @@ function SyncView({ client }: { client: Client }) {
           <div className="real-actions"><a href="#/configuracoes">Voltar às configurações</a><button onClick={data.reload}>Atualizar</button></div>
       </header>
         <p className="operational-section-description">Acompanhe os envios e consulte informações para suporte. As operações salvas neste terminal são preservadas.</p>
-      <Load {...data} />
+      <Load {...data} loading={data.loading && !data.data} />
       <RecoveryPanel client={client} />
       {message && <p role="status">{message}</p>}
       {d?.local ? (

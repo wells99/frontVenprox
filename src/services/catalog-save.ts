@@ -69,8 +69,6 @@ export async function saveCatalogChange(
   key: string,
 ) {
   const creating = !body.id && kind !== "settings";
-  if (client.local && kind === "categories" && creating)
-    throw new ServiceError("LOCAL_CATEGORY_CREATION_NOT_SUPPORTED");
   if (client.local && kind === "customers" && creating) {
     const previous = client.pending().find(item => item.key === key);
     body = { ...body, id: typeof previous?.body.id === "string" ? previous.body.id : crypto.randomUUID() };

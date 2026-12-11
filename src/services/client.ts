@@ -23,6 +23,21 @@ export class ServiceError extends Error {
   }
 }
 const messages: Record<string, string> = {
+  PASSWORD_CHANGE_REQUIRED: 'Troque a senha inicial antes de entrar na loja.',
+  STORE_ACTIVATION_REQUIRED: 'Ative a loja na página web usando o código recebido.',
+  INITIAL_PASSWORD_ALREADY_CHANGED: 'A senha inicial já foi trocada. Entre com a senha atual.',
+  INVALID_NEW_PASSWORD: 'Use uma nova senha de 12 a 128 caracteres.',
+  SETUP_UNAVAILABLE: 'Código inválido, expirado ou já utilizado.',
+  AUTH_RATE_LIMITED: 'Muitas tentativas. Aguarde 15 minutos e tente novamente.',
+  CREDIT_PAYMENT_REVERSAL_REQUIRED: "Reverta este pagamento pelo histórico de fiado do cliente para restaurar também a dívida.",
+  CREDIT_VERSION_CONFLICT: "O histórico mudou. Feche o formulário e confira o saldo atualizado.",
+  CREDIT_INSUFFICIENT_BALANCE: "O lançamento não pode deixar a dívida negativa nem exceder o limite.",
+  CREDIT_ALREADY_REVERSED: "O lançamento não pode ser revertido ou já possui reversão.",
+  CREDIT_REASON_REQUIRED: "Informe um motivo de até 300 caracteres.",
+  INVALID_CREDIT_VALUE: "Informe um valor válido maior que zero.",
+  INVALID_CREDIT_METHOD: "Informe o meio do recebimento.",
+  INVALID_CREDIT_CASH: "Confira o registro no caixa; reversões devem compensar o movimento original.",
+
   AUTHENTICATION_REQUIRED: "Entre novamente para continuar.",
   INVALID_CREDENTIALS: "Login ou senha inválidos.",
   REMOTE_AUTH_FAILED: "Não foi possível entrar. Confira a conexão e tente novamente.",
@@ -390,11 +405,10 @@ export class Client {
         "VERSION_CONFLICT",
       ];
       // These explicit catalog rejections occur before commit or roll the complete transaction back.
-      // Uncertain responses and every financial intention remain persisted with their original ID/body.
+      // Credit rejections below also guarantee rollback. Uncertain responses retain their original ID/body.
       if (
-        catalog &&
         error instanceof ServiceError &&
-        rejected.includes(error.code) &&
+        (item.type==='sales.reverse'&&error.code==='CREDIT_PAYMENT_REVERSAL_REQUIRED' || catalog && rejected.includes(error.code) || item.type==='credit.record' && ['CREDIT_VERSION_CONFLICT','CREDIT_INSUFFICIENT_BALANCE','CREDIT_ALREADY_REVERSED','CREDIT_REASON_REQUIRED','INVALID_CREDIT_VALUE','INVALID_CREDIT_METHOD','INVALID_CREDIT_CASH','INVALID_CREDIT_REVERSAL','CASH_SESSION_REQUIRED','PERMISSION_DENIED','ENTITY_NOT_FOUND'].includes(error.code)) &&
         this.context
       )
         this.remember(
@@ -422,6 +436,8 @@ export class Client {
         body,
       });
     if (type === "auth.loginOnline") return post("/auth/login", b);
+    if (type === 'auth.changeInitialPassword') return post('/auth/initial-password',b);
+    if (type === 'setup.activateCode') return post('/setup/activate-code',b);
     if (type === "auth.me") return get("/auth/me");
     if (type === "auth.logout") return post("/auth/logout", {});
     if (type === "admin.users") return get("/admin/users");
@@ -444,6 +460,7 @@ export class Client {
       return get("/reports/movements", b.query as Body);
     if (type === "catalog.search")
       return get("/" + b.entity_type, b.query as Body);
+    if (type === "credit.history") return get(`/customers/${b.customer_id}/credit`, b.query as Body);
     if (type === "catalog.get") return get("/" + b.entity_type + "/" + b.id);
     if (type === "cash.listSessions")
       return get("/cash-sessions", b.query as Body);

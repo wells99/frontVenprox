@@ -70,7 +70,7 @@ export function ProductsPage({ active, products, categories, onCategorySave, onS
     <header className="sales-header"><h1 id="products-title">Produtos <span>({source.length})</span></h1><span className="demo-label"><span aria-hidden="true" />Demonstração · dados fictícios</span></header>
     <div className="products-intro"><p>Consulte preços, categorias e saldos do catálogo.</p><button className="sales-primary" onClick={() => openEditor('new')}><AppIcon name="add" size={16} />Adicionar produto</button></div>
     <form className="products-filters" aria-label="Filtros dos produtos" onSubmit={(event) => event.preventDefault()}>
-      <label className="products-search">Buscar produto<span><AppIcon name="search" size={18} /><input ref={searchRef} type="search" placeholder="Nome, código ou código de barras" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); setNotice('') }} /></span></label>
+      <label className="products-search">Buscar produto<span><AppIcon name="search" size={18} /><input maxLength={120} ref={searchRef} type="search" placeholder="Nome, código ou código de barras" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); setNotice('') }} /></span></label>
       <label>Situação<select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); setNotice('') }}><option value="all">Todos os produtos</option><option value="active">Ativos</option><option value="inactive">Inativos</option></select></label>
       {hasFilters && <button type="button" className="sales-text-button" onClick={clearFilters}>Limpar filtros</button>}
     </form>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DemoDialog } from "../features/sales/DemoDialog";
 import { formatTime } from "../services/models";
+import { fieldLimit, formatPhone } from "../services/input-limits";
 export function Load({
   loading,
   error,
@@ -41,6 +42,8 @@ export type Field = {
   autoComplete?: string;
   digitsOnly?: boolean;
   selectOnFocus?: boolean;
+  maxLength?: number;
+  mirrorFrom?: string;
 };
 export function FormDialog({
   title,
@@ -58,11 +61,21 @@ export function FormDialog({
   preview?: (values:Record<string,string>)=>ReactNode;
 }) {
   const [values, setValues] = useState<Record<string, string>>(() =>
-      Object.fromEntries(fields.map((f) => [f.key, f.value ?? f.options?.[0]?.value ?? ""])),
+      Object.fromEntries(fields.map((f) => [f.key, f.type === 'tel' ? formatPhone(f.value ?? '') : f.value ?? f.options?.[0]?.value ?? ""])),
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     lock = useRef(false);
+  const edited = useRef(new Set<string>());
+  function change(field: Field, value: string) {
+    edited.current.add(field.key);
+    setValues(previous => {
+      const next = { ...previous, [field.key]: value };
+      for (const target of fields) if (target.mirrorFrom === field.key && !edited.current.has(target.key))
+        next[target.key] = value.slice(0, target.maxLength ?? fieldLimit(target.key, target.type));
+      return next;
+    });
+  }
   const focus = useRef(document.activeElement as HTMLElement | null);
   useEffect(
     () => () => {
@@ -79,7 +92,8 @@ export function FormDialog({
           lock.current = true;
           setBusy(true);
           setError("");
-          void onSubmit(values)
+          const submitted = Object.fromEntries(fields.map(field => [field.key, field.type === 'tel' ? values[field.key].replace(/\D/g, '') : values[field.key]]));
+          void onSubmit(submitted)
             .then(onClose)
             .catch((e: unknown) =>
               setError(
@@ -105,7 +119,7 @@ export function FormDialog({
                   required={!field.optional}
                   value={values[field.key]}
                   onChange={(e) =>
-                    setValues({ ...values, [field.key]: e.target.value })
+                    change(field, e.target.value)
                   }
                 >
                   {field.options.map((o) => (
@@ -123,12 +137,12 @@ export function FormDialog({
                   type={field.type ?? "text"}
                   value={values[field.key]}
                   onChange={(e) =>
-                    setValues({ ...values, [field.key]: field.digitsOnly ? e.target.value.replace(/[^0-9]/g, "") : e.target.value })
+                    change(field, field.type === 'tel' ? formatPhone(e.target.value) : (field.digitsOnly ? e.target.value.replace(/[^0-9]/g, "") : e.target.value).slice(0, field.maxLength ?? fieldLimit(field.key, field.type)))
                   }
                   onFocus={field.selectOnFocus ? (e) => e.currentTarget.select() : undefined}
                   inputMode={field.digitsOnly ? "numeric" : undefined}
                   autoComplete={field.autoComplete}
-                  maxLength={field.type === "password" ? 128 : 500}
+                  maxLength={field.maxLength ?? fieldLimit(field.key, field.type)}
                 />
               )}
             </label>

@@ -131,7 +131,7 @@ function WebAdmin({
             <div className="real-notice">
               <label>
                 Convite de uso único
-                <input
+                <input maxLength={256}
                   readOnly
                   value={invitation.invitation_token}
                   autoComplete="off"

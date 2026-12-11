@@ -7,6 +7,9 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { checkPaymentCatalog } from './payment-catalog-ux.mjs';
+import { checkCredit } from './credit-ux.mjs';
+import { checkCatalog, checkSalesReset } from './catalog-ux.mjs';
 const requireBackend = createRequire(new URL('../../backVenprox/package.json', import.meta.url));
 const { _electron } = requireBackend('playwright-core');
 const backendRoot = fileURLToPath(new URL('../../backVenprox/', import.meta.url));
@@ -31,13 +34,16 @@ import { createCompatibilityPolicy } from '../../backVenprox/dist/packages/domai
 const phase = process.argv.includes('--baseline') ? 'antes' : 'depois';
 const networkCut=process.argv.includes('--network-cut');
 const historyUX=process.argv.includes('--history-ux');
+const paymentCatalogUX=process.argv.includes('--payment-catalog-ux');
+const creditUX=process.argv.includes('--credit-ux');
+const catalogUX=process.argv.includes('--catalog-ux');
 const loginUX=process.argv.includes('--login-ux')||networkCut||historyUX;
 let proxyId;let loginCalls=0;let grantCallsSlow=0;
 const searchLists=process.argv.includes('--search-lists')||loginUX;
 const offlineLogin=process.argv.includes('--offline-login')||searchLists;
 const dpi=Number(process.argv.find(value=>value.startsWith('--scale='))?.split('=')[1]??1);
 assert.ok([1,1.25,1.5].includes(dpi),'Unsupported test scale');
-const output = historyUX ? resolve('../front-Venprox/artifacts/vendas-2026-11-30',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : networkCut ? resolve('../front-Venprox/artifacts/correcao-login-offline-2026-11-29',process.argv.includes('--old-behavior')?'baseline':process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : loginUX ? resolve('../front-Venprox/artifacts/clientes-login-2026-11-29',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : searchLists ? resolve('../front-Venprox/artifacts/buscas-listas-2026-11-29',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : offlineLogin ? resolve('../front-Venprox/artifacts/login-offline-2026-11-29',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : resolve('../front-Venprox/artifacts/interface-demo-2026-11-29', phase+(dpi===1?'':'-dpi-'+dpi));
+const output = paymentCatalogUX ? resolve('../front-Venprox/artifacts/fiado-categorias-interface-2026-11-30',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : process.argv.includes('--sales-sync') ? resolve('../front-Venprox/artifacts/sales-sync-2026-11-30',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : creditUX ? resolve('../front-Venprox/artifacts/fiado-2026-11-30',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : catalogUX ? resolve('../front-Venprox/artifacts/catalogo-clientes-limites-2026-11-30',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : historyUX ? resolve('../front-Venprox/artifacts/vendas-2026-11-30',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : networkCut ? resolve('../front-Venprox/artifacts/correcao-login-offline-2026-11-29',process.argv.includes('--old-behavior')?'baseline':process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : loginUX ? resolve('../front-Venprox/artifacts/clientes-login-2026-11-29',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : searchLists ? resolve('../front-Venprox/artifacts/buscas-listas-2026-11-29',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : offlineLogin ? resolve('../front-Venprox/artifacts/login-offline-2026-11-29',process.env.VENPROX_PACKAGE_DIRECTORY?'installed':'source') : resolve('../front-Venprox/artifacts/interface-demo-2026-11-29', phase+(dpi===1?'':'-dpi-'+dpi));
 await mkdir(output, { recursive: true });
 const screenshots = [];
 const checks = [];
@@ -181,18 +187,19 @@ try {
     await page.getByRole('link',{name:'Gerenciar categorias',exact:true}).click();await settle();await capture('T12-categorias.png');
     const countBefore=inspect('SELECT COUNT(*) AS n FROM operation_outbox').n;
     const future=page.getByRole('button',{name:/^Nova categoria/});await future.click();await page.getByRole('dialog',{name:'Nova categoria',exact:true}).waitFor();
-    await capture('T12-categoria-futura.png');await page.getByRole('button',{name:'Entendi',exact:true}).click();await future.waitFor();
+    await capture('T12-categoria-formulario.png');await page.getByRole('dialog',{name:'Nova categoria',exact:true}).getByRole('button',{name:'Voltar',exact:true}).click();await future.waitFor();
     assert.equal(await future.evaluate(element=>element===document.activeElement),true);
-    assert.equal(inspect('SELECT COUNT(*) AS n FROM operation_outbox').n,countBefore);checks.push('future_feature_no_mutation_focus_restored');
+    assert.equal(inspect('SELECT COUNT(*) AS n FROM operation_outbox').n,countBefore);checks.push('category_form_cancel_no_mutation_focus_restored');
     await page.getByRole('button',{name:'Concluir',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.getByRole('link',{name:'Clientes',exact:true}).click();await settle();
     if(searchLists){await page.getByLabel('Buscar cliente',{exact:true}).fill('Cl');await page.waitForTimeout(400);assert.equal(await page.getByRole('row').filter({hasText:'Cliente QA'}).count(),0);await page.getByLabel('Buscar cliente',{exact:true}).fill('Cliente');await page.getByRole('row').filter({hasText:'Cliente QA'}).waitFor();await capture('foco-composto-cliente.png');await page.getByLabel('Buscar cliente',{exact:true}).fill('');await page.getByRole('row').filter({hasText:'Cliente QA'}).waitFor();}
     await page.getByRole('button',{name:'Editar',exact:true}).click();await page.getByLabel('Telefone (opcional)',{exact:true}).fill('11abc988887777');
-    assert.equal(await page.getByLabel('Telefone (opcional)',{exact:true}).inputValue(),'11988887777');
+    assert.equal(await page.getByLabel('Telefone (opcional)',{exact:true}).inputValue(),'(11) 98888-7777');
     await page.getByLabel('E-mail (opcional)',{exact:true}).fill('atualizado@example.test');
     await page.getByRole('button',{name:'Confirmar',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});
     assert.equal(inspect('SELECT phone,email FROM customers LIMIT 1').phone,'11988887777');checks.push('customer_phone_email_preserved');
-    await page.getByRole('button',{name:/^Fiado/}).click();await page.getByRole('dialog',{name:'Fiado',exact:true}).waitFor();await capture('T17-T18-fiado-futuro.png');await page.getByRole('button',{name:'Entendi',exact:true}).click();
+    if(catalogUX)await checkCatalog({page,capture,settle,checks});
+    await page.getByRole('button',{name:'Fiado',exact:true}).click();await page.getByRole('heading',{name:'Fiado manual',exact:true}).waitFor();await capture('T17-fiado.png');
     await page.getByRole('link',{name:'Estoque',exact:true}).click();await settle();
     await page.getByRole('row').filter({hasText:'Café teste offline'}).getByRole('button',{name:'Entrada ou contagem',exact:true}).click();
     assert.equal(await page.getByRole('dialog').getByLabel('Tipo',{exact:true}).inputValue(),'entry');
@@ -281,6 +288,7 @@ try {
   await page.getByRole('button',{name:'Voltar ao histórico',exact:true}).click();await page.locator('.sidebar').waitFor();
   if(phase==='depois'){
     await page.locator('a[id^="sale-link-"]').first().waitFor();await capture('T01-historico-preenchido.png');
+    if(catalogUX)await checkSalesReset({page,capture,settle,checks});
     if(historyUX){
       const number=inspect('SELECT number FROM sales').number;
       const search=page.getByLabel('Buscar venda',{exact:true});
@@ -361,6 +369,8 @@ try {
     await page.getByLabel('Agrupar',{exact:true}).selectOption('hour');await page.getByRole('heading',{name:'Movimento por hora',exact:true}).waitFor();await capture('T21-relatorio-apos-estorno.png');
     const report=await page.evaluate(async()=>window.venprox['query.summary']({query:{from:new Date(Date.now()-86400000).toISOString(),to:new Date(Date.now()+86400000).toISOString(),time_zone:'America/Sao_Paulo',group:'day'}}));
     assert.equal(report.data.gross_sales_cents,100);assert.equal(report.data.refunds_cents,100);assert.equal(report.data.net_movement_cents,0);checks.push('report_gross_refund_net_preserved');
+    if(creditUX){apiAvailable=false;syncAvailable=false;await checkCredit({page,capture,settle,inspect,checks});apiAvailable=true;syncAvailable=true;}
+    if(paymentCatalogUX){apiAvailable=false;syncAvailable=false;await checkPaymentCatalog({page,capture,settle,inspect,checks,resize});apiAvailable=true;syncAvailable=true;}
     for(const [width,height,zoom] of [[1366,768,1],[1920,1080,1],[1366,768,1.25],[1366,768,1.5],[1000,700,1]]){
       await resize(width,height,zoom);
       await capture('resolucao-'+width+'x'+height+'-zoom-'+zoom+'.png');

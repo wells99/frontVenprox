@@ -23,4 +23,6 @@
 .reminder-preview p { margin: 0 0 7px; }
 
 .reminder-repeat { border: 0; margin: 0; padding: 0; min-width: 0; }
-.reminder-repeat > .editor-grid { margin-top: 14px; }
+.reminder-repeat > .editor-grid { margin-top: 14px; align-items: start; }
+.reminder-repeat .editor-grid > label { grid-template-rows: auto auto; align-content: start; }
+.reminder-repeat .editor-grid :is(input, select) { height: 48px; margin: 0; }

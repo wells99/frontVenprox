@@ -105,7 +105,7 @@ export function SalesHistory({ active, route, sales, onCancel, onPrint }: Props)
 
     <form className="sales-filters" aria-label="Filtros do histórico" onSubmit={(event) => event.preventDefault()}>
       <label className="sales-search">Buscar venda
-        <span className="search-field"><AppIcon name="search" size={18} /><input ref={searchRef} type="search" placeholder="Número, produto, cliente ou operador" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} /></span>
+        <span className="search-field"><AppIcon name="search" size={18} /><input maxLength={120} ref={searchRef} type="search" placeholder="Número, produto, cliente ou operador" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} /></span>
       </label>
       <label>Caixa<select aria-label="Caixa" value={session} onChange={(event) => { setSession(event.target.value); setPage(1) }}><option value="">Todos os caixas</option>{Array.from(new Set(sales.map((sale) => sale.cashSession))).sort((a, b) => b - a).map((number) => <option key={number} value={String(number)}>Caixa #{number}</option>)}</select></label>
       <label>Pagamento<select aria-label="Pagamento" value={payment} onChange={(event) => { setPayment(event.target.value); setPage(1) }}><option value="">Todos os meios</option>{['Dinheiro', 'Pix', 'Crédito', 'Débito', 'Misto'].map((value) => <option key={value}>{value}</option>)}</select></label>

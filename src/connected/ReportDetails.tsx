@@ -83,7 +83,7 @@ export function ReportDetails({
       <section className="report-chart">
         <div className="real-heading">
           <h2>Movimento por {group === "day" ? "dia" : "hora"}</h2>
-          <label>
+          <label className="report-grouping">
             Agrupar
             <select
               aria-label="Agrupar"

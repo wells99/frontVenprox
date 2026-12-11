@@ -20,7 +20,11 @@ export function ProductEditor({ product, products, categories, onClose, onSave, 
   const lock = useRef(false)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
-  function change(key: string, value: string | boolean) { setValues((old) => ({ ...old, [key]: value })); setErrors({}) }
+  const codeEdited = useRef(Boolean(product));
+  function change(key: string, value: string | boolean) {
+    if (key === 'code') codeEdited.current = true;
+    setValues(old => ({ ...old, [key]: value, ...(key === 'name' && !codeEdited.current ? {code: String(value).slice(0,64)} : {}) })); setErrors({});
+  }
   function save() {
     if (lock.current) return
     const next: Record<string, string> = {}
@@ -38,7 +42,7 @@ export function ProductEditor({ product, products, categories, onClose, onSave, 
       if (error) { setErrors({ form: error }); setBusy(false); lock.current = false }
     }, 500)
   }
-  function field(key: 'name' | 'code' | 'barcode' | 'price' | 'cost', label: string) { return <label>{label}<input id={'product-' + key} data-initial-focus={key === 'name' || undefined} value={values[key]} maxLength={key === 'name' ? 120 : 60} inputMode={key === 'price' || key === 'cost' ? 'decimal' : undefined} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? 'error-' + key : undefined} onChange={(event) => change(key, event.target.value)} />{errors[key] && <small id={'error-' + key} className="editor-error">{errors[key]}</small>}</label> }
+  function field(key: 'name' | 'code' | 'barcode' | 'price' | 'cost', label: string) { return <label>{label}<input id={'product-' + key} data-initial-focus={key === 'name' || undefined} value={values[key]} maxLength={key === 'name' ? 100 : key === 'barcode' ? 53 : key === 'code' ? 64 : 20} inputMode={key === 'price' || key === 'cost' ? 'decimal' : undefined} aria-invalid={!!errors[key]} aria-describedby={errors[key] ? 'error-' + key : undefined} onChange={(event) => change(key, event.target.value)} />{errors[key] && <small id={'error-' + key} className="editor-error">{errors[key]}</small>}</label> }
   return <DemoDialog title={product ? 'Editar produto' : 'Adicionar produto'} eyebrow="Catálogo · demonstração em memória" onClose={onClose} locked={busy} className="catalog-dialog">
     <form noValidate onSubmit={(event) => { event.preventDefault(); save() }}>
       <fieldset className="editor-body" disabled={busy}>

@@ -271,6 +271,11 @@ textarea:focus-visible {
 .real-heading h1 { color: var(--color-heading); font-weight: 800; letter-spacing: -.6px; }
 .real-heading h2 { font-size: 16px; color: var(--color-heading); }
 .real-filters { gap: 10px; margin: 0 0 18px; }
+.operational-catalog .real-filters :is(.search-field,input,select),
+.operational-catalog .real-filters > button { height: 40px; min-height: 40px; box-sizing: border-box; }
+.operational-catalog .real-filters .search-field input { height: 100%; min-height: 0; }
+.operational-catalog .customer-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.operational-catalog .customer-row-actions > button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; margin: 0; white-space: nowrap; }
 .real-filters label, .real-form label { font-size: 11px; font-weight: 600; color: var(--color-text-secondary); gap: 6px; }
 .real-filters :is(input,select), .real-form :is(input,select) { font-size: 12px; min-height: 35px; border: 1px solid var(--color-border); border-radius: 5px; padding: 8px 10px; color: var(--color-text); background: var(--color-surface); max-width: 100%; }
 .real-form { gap: 16px; padding-top: 22px; }
@@ -415,3 +420,12 @@ tbody tr[data-list-selected=true]:focus-visible { outline: 2px solid var(--color
 /* Reserve space for a consistently positioned chevron across native selects. */
 :root select:not([multiple]) { appearance: none; padding-right: 32px !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m2 2 4 4 4-4' fill='none' stroke='%23425866' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; }
 @media (forced-colors: active) { :root select:not([multiple]) { appearance: auto; background-image: none; } }
+
+/* Sessão e ações formam um grupo acima dos totais. */
+.operational-cash .real-actions:has(.cash-session-actions) { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; }
+.cash-session-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.cash-session-actions > button { margin: 0; }
+.report-grouping { display: inline-flex; align-items: center; gap: 8px; }
+.report-grouping select { padding-left: 10px; min-height: 36px; }
+.catalog-browser .products-categories > label { display: grid; gap: 8px; width: 100%; }
+.catalog-browser .products-categories select { min-width: 0; width: 100%; padding: 10px 32px 10px 10px; border: 1px solid var(--color-border); border-radius: 5px; background-color: var(--color-surface); color: var(--color-text); font: inherit; }

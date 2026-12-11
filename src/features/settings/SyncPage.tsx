@@ -45,7 +45,7 @@ export function SyncPage({ active, sales, onBack }: { active: boolean; sales: Sa
         {scenario === 'auth' && <button className="sales-secondary" disabled={consultation !== 'ready'} onClick={() => openDialog('auth')}>Rever autorização</button>}
       </section>
       {notice && <p className="settings-message" role="status">{notice}</p>}
-      <details className="settings-card data-support"><summary>Detalhes para suporte</summary><p>Resumo fictício sem nomes de clientes, pagamentos ou credenciais. Selecione o texto para copiá-lo; nenhum atendimento é enviado por esta tela.</p><label>Resumo do diagnóstico<textarea readOnly rows={10} value={support} onFocus={(event) => event.currentTarget.select()} /></label></details>
+      <details className="settings-card data-support"><summary>Detalhes para suporte</summary><p>Resumo fictício sem nomes de clientes, pagamentos ou credenciais. Selecione o texto para copiá-lo; nenhum atendimento é enviado por esta tela.</p><label>Resumo do diagnóstico<textarea maxLength={2000} readOnly rows={10} value={support} onFocus={(event) => event.currentTarget.select()} /></label></details>
       <p className="products-footnote">Não refaça operações nem apague pendências para tentar corrigir um envio. Recarregar esta demonstração restaura os dados fictícios iniciais.</p>
     </div>
     {active && dialog && <DemoDialog title={dialog === 'conflict' ? 'Rever conflito de produto' : 'Rever autorização'} eyebrow="Demonstração · nenhuma alteração remota" onClose={closeDialog} className="catalog-dialog data-dialog"><div className="editor-body">

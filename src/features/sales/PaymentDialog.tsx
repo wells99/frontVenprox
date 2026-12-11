@@ -220,7 +220,7 @@ export function PaymentDialog({
                 <span className="currency-prefix" aria-hidden="true">
                   R$
                 </span>
-                <input
+                <input maxLength={20}
                   aria-label={"Valor em " + method}
                   ref={(input) => {
                     inputRefs.current[method] = input ?? undefined;

@@ -85,6 +85,8 @@ export type Payment = {
   change_cents: number;
 };
 export type Sale = {
+  customer_id?: string | null;
+  credit_entry_id?: string;
   payment_methods?: Method[];
   item_preview?: {description:string;quantity_milli:number}[];
   item_count?: number;

@@ -1,3 +1,5 @@
+import { UpcomingFeature } from "./presentation";
+import { CreditView } from './CreditView';
 import {
   useEffect,
   useRef,
@@ -11,8 +13,7 @@ import {
 import { useListNavigation } from "./useListNavigation";
 import { navigation } from "../navigation";
 import { AppIcon } from "../ui/AppIcon";
-import { UpcomingFeature } from "./presentation";
-import { Client } from "../services/client";
+import { Client, ServiceError } from "../services/client";
 import type { Context } from "../services/models";
 import { Checkout } from "./Checkout";
 import { ConnectedBillsArea } from "./ConnectedBillsArea";
@@ -79,6 +80,7 @@ function OperationalApp() {
   useListNavigation();
   const loginEdited=useRef(false);
   const [remember,setRemember]=useState(false);
+  const [initialPassword,setInitialPassword]=useState(false),[newPassword,setNewPassword]=useState(''),[confirmPassword,setConfirmPassword]=useState(''),[activationCode,setActivationCode]=useState(''),[activationOpen,setActivationOpen]=useState(false);
   const [client] = useState(() => new Client({ native: window.venprox })),
     [context, setContext] = useState<Context | null>(null),
     [starting, setStarting] = useState(true),
@@ -149,6 +151,8 @@ function OperationalApp() {
       <main className="real-login">
         <h1>Venprox</h1>
         <p>{client.local ? "Entrar no terminal Windows" : "Entrar na loja"}</p>
+        {notice&&<p role="status">{notice}</p>}
+        {initialPassword&&<p>Defina sua senha para continuar. O administrador inicial precisa trocar a senha antes de usar o sistema.</p>}
         {!client.local&&<p className="real-coverage">A web consulta o consolidado recebido e administra cadastros. Venda e caixa são operados no terminal.</p>}
         {failure && (
           <p role="alert" className="real-error">
@@ -161,6 +165,11 @@ function OperationalApp() {
               if (busy) return;
               setBusy(true);
               setFailure("");
+              if(initialPassword){
+                if(newPassword!==confirmPassword){setFailure('As novas senhas precisam ser iguais.');setBusy(false);return;}
+                void client.call('auth.changeInitialPassword',{login,password,new_password:newPassword}).then(()=>{setInitialPassword(false);setPassword('');setNewPassword('');setConfirmPassword('');setNotice('Senha alterada. Entre com sua nova senha.');if(client.local)void client.call('auth.saveRemembered',{remember:false}).catch(()=>{});}).catch((error:Error)=>setFailure(error.message)).finally(()=>setBusy(false));
+                return;
+              }
               void client
                 .login(login, password)
                 .then(async (c) => {
@@ -169,22 +178,23 @@ function OperationalApp() {
                   setPassword("");
                   setContext(c);
                 })
-                .catch((error: Error) => setFailure(error.message))
+                .catch((error: Error) => {setFailure(error.message);if(error instanceof ServiceError&&error.code==='PASSWORD_CHANGE_REQUIRED'){setInitialPassword(true);setNotice('');setFailure('');}if(error instanceof ServiceError&&error.code==='STORE_ACTIVATION_REQUIRED')setActivationOpen(true);})
                 .finally(() => setBusy(false));
             }}
           >
             <label>
               Login
-              <input
+              <input maxLength={120}
                 autoFocus
                 autoComplete="username"
                 value={login}
+                disabled={initialPassword}
                 onChange={(e) => {loginEdited.current=true;setLogin(e.target.value)}}
                 required
               />
             </label>
             <label>
-              Senha
+              {initialPassword ? 'Senha inicial' : 'Senha'}
               <input
                 type="password"
                 autoComplete="current-password"
@@ -194,11 +204,14 @@ function OperationalApp() {
                 maxLength={128}
               />
             </label>
-            {client.local&&<label className="remember-login"><input type="checkbox" checked={remember} onChange={event=>{loginEdited.current=true;const checked=event.target.checked;setRemember(checked);if(!checked)void client.call('auth.saveRemembered',{remember:false}).catch(()=>{setRemember(true);setFailure('Não foi possível apagar os dados lembrados. Tente novamente.')})}}/>Lembrar neste computador</label>}
+            {initialPassword&&<><label>Nova senha<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={newPassword} onChange={event=>setNewPassword(event.target.value)}/></label><label>Confirmar nova senha<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={confirmPassword} onChange={event=>setConfirmPassword(event.target.value)}/></label></>}
+            {client.local&&!initialPassword&&<label className="remember-login"><input type="checkbox" checked={remember} onChange={event=>{loginEdited.current=true;const checked=event.target.checked;setRemember(checked);if(!checked)void client.call('auth.saveRemembered',{remember:false}).catch(()=>{setRemember(true);setFailure('Não foi possível apagar os dados lembrados. Tente novamente.')})}}/>Lembrar neste computador</label>}
             <button className="sales-primary" disabled={busy}>
-              {busy ? "Entrando…" : paired || !client.local ? "Entrar" : "Entrar e preparar primeiro terminal"}
+              {busy ? "Aguarde…" : initialPassword?'Salvar nova senha':paired || !client.local ? "Entrar" : "Entrar e preparar primeiro terminal"}
             </button>
+            {initialPassword&&<button type="button" className="sales-secondary" disabled={busy} onClick={()=>{setInitialPassword(false);setPassword('');setNewPassword('');setConfirmPassword('');setFailure('');}}>Voltar ao login</button>}
         </form>
+        {!client.local&&!initialPassword&&<details open={activationOpen} onToggle={event=>setActivationOpen(event.currentTarget.open)} className="first-terminal-invitation"><summary>Ativar nova loja</summary><p>Informe o código entregue pela administração Venprox. Após ativar, entre com admin / admin e defina sua senha.</p><form onSubmit={event=>{event.preventDefault();setBusy(true);setFailure('');void client.call('setup.activateCode',{installation_token:activationCode.trim()}).then(()=>{setActivationCode('');setActivationOpen(false);setLogin('admin');setNotice('Loja ativada. Entre com admin / admin para definir sua senha.');}).catch((error:Error)=>setFailure(error.message)).finally(()=>setBusy(false));}}><label>Código de ativação<input autoComplete="off" required minLength={32} maxLength={256} value={activationCode} onChange={event=>setActivationCode(event.target.value)}/></label><button className="sales-primary" disabled={busy}>Ativar loja</button></form></details>}
         {!paired && client.local && (
           <details className="first-terminal-invitation">
             <summary>Esta loja já tem outro PDV? Parear com convite</summary>
@@ -220,7 +233,7 @@ function OperationalApp() {
             >
               <label>
                 Convite de pareamento emitido pelo administrador
-                <input
+                <input maxLength={256}
                   value={invitation}
                   onChange={(e) => setInvitation(e.target.value)}
                   required
@@ -273,7 +286,7 @@ function OperationalApp() {
     );
   else if (active.id === "clientes")
     content = route.includes("/fiado") ? (
-      <section className="real-page"><header className="real-heading"><h1>Fiado do cliente</h1><a href="#/clientes">Voltar aos clientes</a></header><p className="real-coverage">O controle de fiado está em preparação.</p><UpcomingFeature name="Fiado" description="O histórico, os ajustes e os recebimentos de fiado ainda não estão disponíveis nesta versão. Nenhum saldo ou movimento será registrado."/></section>
+      <CreditView key={route} client={client} customerId={route.split('/')[2]??''}/>
     ) : (
       <CatalogView client={client} kind="customers" />
     );
