@@ -225,6 +225,8 @@ export class Client {
           credentials: "same-origin",
           redirect: "error",
           headers: {
+            ...(typeof location !== 'undefined' && /^\/loja\/([0-9a-f-]{36})\/?$/.test(location.pathname)
+              ? { 'x-venprox-store-id': location.pathname.split('/')[2]! } : {}),
             ...(route.body ? { "content-type": "application/json" } : {}),
             ...(route.method === "GET" ? {} : { "x-csrf-token": this.csrf }),
             ...(typeof body.intention_id === "string"
