@@ -46,7 +46,7 @@ const messages: Record<string, string> = {
     "Este terminal ainda não recebeu uma autorização offline. Conecte-se e entre online para prepará-lo.",
   DEVICE_NOT_PAIRED: "Este computador precisa ser preparado com uma primeira entrada online.",
   INVALID_OFFLINE_CREDENTIALS: "Login ou senha offline inválidos, ou usuário ainda não autorizado neste computador. Entre online para renovar o acesso.",
-  OFFLINE_AUTHORIZATION_EXPIRED: "A autorização offline venceu. Conecte-se e entre online para renovar o acesso por 7 dias.",
+  OFFLINE_AUTHORIZATION_EXPIRED: "A autorização offline venceu. Conecte-se e entre online para renovar o acesso conforme a validade definida pela administração.",
   OFFLINE_AUTHORIZATION_INVALID: "Não foi possível validar a autorização deste terminal. Entre online para renovar o acesso.",
   OFFLINE_RATE_LIMITED: "Muitas tentativas de entrada. Aguarde 5 minutos antes de tentar novamente.",
   CLOCK_ROLLBACK_DETECTED: "Confira a data e a hora do Windows antes de entrar novamente.",

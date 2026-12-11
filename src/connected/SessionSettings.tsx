@@ -6,9 +6,9 @@ export function SessionSettings({client,terminal,onSaved}:{client:Client;termina
   const manage=client.context?.permissions.includes('settings.manage');
   return <section className="session-settings" aria-labelledby="session-settings-title">
     <h2 id="session-settings-title">Acesso neste terminal</h2>
-    <p>A entrada offline usa a autorização renovada no último login online e pode ser feita por até 7 dias. Cada sessão respeita a duração abaixo e o vencimento dessa autorização.</p>
+    <p>A entrada offline usa a autorização emitida no último login online. A administração da loja define sua validade. Cada sessão respeita a duração abaixo e o vencimento dessa autorização.</p>
     <p>{client.offlineExpiresAt ? `Seu acesso offline está preparado neste computador até ${new Date(client.offlineExpiresAt).toLocaleString('pt-BR')}.` : 'Seu acesso offline precisa ser preparado ou renovado. Faça uma entrada online com o servidor disponível.'}</p>
-    <p>Sair ou entrar novamente sem internet não renova os 7 dias. Cada usuário precisa fazer sua própria entrada online neste computador.</p>
+    <p>Sair ou entrar novamente sem internet não renova a autorização. Cada usuário precisa fazer sua própria entrada online neste computador.</p>
     <form onSubmit={event=>{event.preventDefault();if(busy||!manage)return;setBusy(true);setMessage('');
       void client.mutate('settings.changeTerminal',{expected_version:terminal.version,automatic_printing:false,session_hours:Number(hours)},'terminal-session-duration')
         .then(()=>{setMessage('Duração salva. Será usada no próximo login.');onSaved()})
