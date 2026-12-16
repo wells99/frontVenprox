@@ -11,6 +11,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ServiceError } from "../services/client";
 import type { Reversal } from "../services/models";
 import { SettingsPanel } from "./SettingsPanel";
+import { StockPolicyStatus } from './StockPolicyStatus';
+import { SettingsRequestActions } from './SettingsRequestActions';
+import { conflictExplanation, knownImpediments, syncSummary, syncCycleMessage } from '../services/settings-state';
 
 import { ReportDetails } from "./ReportDetails";
 import { HistoryTable } from "./HistoryTable";
@@ -33,16 +36,13 @@ import type {
   Totals,
 } from "../services/models";
 import { cents, formatMoney as money, formatTime } from "../services/models";
-import { Load, Coverage, FormDialog } from "./shared";
+import { Load, Coverage, FormDialog, QueryStatus } from "./shared";
 const methodNames = {
   cash: "Dinheiro",
   credit: "Crédito",
   debit: "Débito",
   pix: "Pix",
 };
-const currency = (n: number | null | undefined) =>
-  n == null ? "" : (n / 100).toFixed(2).replace(".", ",");
-const movementNames:Record<string,string>={opening:'Abertura',supply:'Suprimento',withdrawal:'Sangria',sale:'Venda',refund:'Restituição',credit_receipt:'Recebimento de fiado',credit_reversal:'Reversão de recebimento de fiado'};
 function historyPeriod(from:string,to:string){if(!from&&!to)return {};const period=periodForDays(from||to,to||from,'UTC');return {from:period.from,to:period.to}}
 export function SalesView({
   client,
@@ -134,7 +134,7 @@ export function SalesView({
     data.reload();
     if(!client.local||id||refreshing)return;
     const controller=new AbortController();refreshController.current=controller;setRefreshing(true);setSyncNotice('');
-    void syncManually(client,controller.signal).then(status=>{if(!controller.signal.aborted)setSyncNotice(status.pending?'Ainda há operações pendentes. Confira Envios e suporte.':'Envio conferido. Histórico atualizado.');}).catch((error:unknown)=>{if(!controller.signal.aborted)setSyncNotice(error instanceof Error?error.message:'Não foi possível conferir o envio.');}).finally(()=>{if(!controller.signal.aborted){setRefreshing(false);data.reload();}});
+    void syncManually(client,controller.signal).then(status=>{if(!controller.signal.aborted)setSyncNotice(syncCycleMessage(status));}).catch((error:unknown)=>{if(!controller.signal.aborted)setSyncNotice(error instanceof Error?error.message:'Não foi possível conferir o envio.');}).finally(()=>{if(!controller.signal.aborted){setRefreshing(false);data.reload();}});
   }
   useEffect(() => {
     if (!id && list && !restoredHistoryFocus.current) {
@@ -372,450 +372,14 @@ export function SalesView({
   const origin=client.remember<{route:string}>('sale-origin')?.route??'/vendas';
   return detailId?<DemoDialog title={detail?'Venda '+detail.sale.number:'Detalhe da venda'} eyebrow="Histórico / detalhe" className="sale-detail-panel operational-detail-dialog" onClose={()=>{window.location.hash=origin}}>{view}<footer><a className="sales-secondary" href={'#'+origin}>{origin==='/relatorios'?'Voltar ao relatório':'Voltar ao histórico'}</a></footer></DemoDialog>:view;
 }
-export function CashView({ client, route }: { client: Client; route: string }) {
-  const [cashTab,setCashTab]=useState(client.local?'current':'history');
-  const openingForSale = useRef(false);
-  const [after, setAfter] = useState<string>(),
-    [selected, setSelected] = useState<string | undefined>(() =>
-      route.startsWith("/caixa/movimentos/") ? route.split("/")[3] : undefined,
-    ),
-    [originId, setOriginId] = useState<string | undefined>(() =>
-      route.startsWith("/caixa/movimentos/") ? route.split("/")[4] : undefined,
-    ),
-    [movementAfter, setMovementAfter] = useState<string>(),
-    [kind, setKind] = useState(""),
-    [method, setMethod] = useState(""),
-    [actionError, setActionError] = useState(""),
-    [action, setAction] = useState<
-      "opening" | "supply" | "withdrawal" | "closing"
-    >(),
-    [preview, setPreview] = useState<{
-      session_version: number;
-      previous_device_seq: string;
-      expected_by_method: Totals;
-    }>(),
-    data = useData(
-      async () => {
-        const page = await client.call<Page<Session>>("cash.listSessions", {
-            query: { limit: 50, ...(after ? { after } : {}) },
-          }),
-          current = client.local
-            ? (
-                await client.call<{ session: Session | null }>(
-                  "cash.getCurrent",
-                )
-              ).session
-            : null;
-        const id = selected ?? current?.id ?? page.items[0]?.id;
-        const movements = id
-            ? await client.call<
-                Page<{
-                  id: string;
-                  kind: string;
-                  method: keyof Totals;
-                  amount_cents: number;
-                  occurred_at: string;
-                  reason: string;
-                }>
-              >("cash.getMovements", {
-                id,
-                query: {
-                  limit: 100,
-                  ...(movementAfter ? { after: movementAfter } : {}),
-                  ...(kind ? { kind } : {}),
-                  ...(method ? { method } : {}),
-                  ...(originId ? { origin_id: originId } : {}),
-                },
-              })
-            : undefined,
-          closure = id
-            ? await client.call<{
-                closure: null | {
-                  expected_by_method: Totals;
-                  counted_by_method: Totals;
-                  difference_by_method: Totals;
-                  reconciliation: string;
-                };
-              }>("query.closure", { id })
-            : undefined;
-        return { page, current, id, movements, closure };
-      },
-      route +
-        ":" +
-        after +
-        ":" +
-        selected +
-        ":" +
-        movementAfter +
-        ":" +
-        kind +
-        ":" +
-        method +
-        ":" +
-        originId,
-    ),
-    opening = action === "opening" || route.startsWith("/caixa/abertura"),
-    d = data.data,
-    past=cashTab==='history',
-    displayedSession=d?.page.items.find(session=>session.id===d.id)??d?.current;
-  return (
-    <section className="real-page operational-cash">
-      <header className="real-heading">
-        <h1 id="cash-title" tabIndex={-1}>
-          Caixa
-        </h1>
-        <button onClick={data.reload}>Atualizar</button>
-      </header>
-      <p className="operational-section-description">Controle o dinheiro da gaveta e acompanhe os recebimentos por meio.</p>
-      <nav className="cash-tabs" aria-label="Seções do caixa"><button aria-pressed={!past} disabled={!client.local} onClick={()=>{setCashTab('current');setSelected(undefined);setOriginId(undefined)}}>Caixa atual</button><button aria-pressed={past} onClick={()=>setCashTab('history')}>Caixas anteriores</button></nav>
-      <Load {...data} loading={data.loading && !data.data} />
-      {d && (
-        <>
-          {actionError && (
-            <p className="real-error" role="alert">
-              {actionError}
-            </p>
-          )}
-          <Coverage scope={d.page.scope} as_of={d.page.as_of} />
-          {client.local ? (
-            <div className={'real-actions'+(!d.current?' cash-empty cash-closed':' cash-session-heading')}>
-              {!d.current ? (
-                <><div className="cash-empty-icon"><AppIcon name="cash" size={32}/></div><h2>Nenhum caixa aberto neste terminal</h2><p>Informe o valor que já está na gaveta antes de iniciar as vendas.</p><button
-                  className="sales-primary"
-                  id="open-cash-button"
-                  disabled={!client.context?.permissions.includes("cash.open")}
-                  onClick={() => setAction("opening")}
-                >
-                  Abrir caixa
-                </button></>
-              ) : (
-                <>
-                  <strong>Sessão atual: {d.current.id.slice(0, 8)}</strong>
-                  <div className="cash-session-actions">
-                  {client.context?.permissions.includes("cash.adjust") && (
-                    <>
-                      <button onClick={() => setAction("supply")}>
-                        Suprimento
-                      </button>
-                      <button onClick={() => setAction("withdrawal")}>
-                        Sangria
-                      </button>
-                    </>
-                  )}
-                  {client.context?.permissions.includes("cash.close") && (
-                    <button
-                      onClick={() => {
-                        void client
-                          .call<{ preview: NonNullable<typeof preview> }>(
-                            "cash.previewClose",
-                            { session_id: d.current!.id },
-                          )
-                          .then((p) => {
-                            setPreview(p.preview);
-                            setAction("closing");
-                          })
-                          .catch((error: Error) =>
-                            setActionError(error.message),
-                          );
-                      }}
-                    >
-                      Conferir e fechar
-                    </button>
-                  )}
-                  </div>
-                </>
-              )}
-            </div>
-          ) : (
-            <p className="real-notice">
-              A abertura, os movimentos e o fechamento são realizados no
-              terminal Windows.
-            </p>
-          )}
-          {displayedSession&&(past||d.current)&&<div className="cash-money-cards">{Object.entries(methodNames).map(([method,label])=><article key={method}><h3>{label}{method==='cash'?' esperado':''}</h3><strong>{money(displayedSession.expected_by_method[method as keyof Totals])}</strong></article>)}</div>}
-          {past&&<><h2>Caixas anteriores e sessões do terminal</h2><table className="real-table">
-            <thead>
-              <tr>
-                <th>Sessão</th>
-                <th>Terminal</th>
-                <th>Data comercial</th>
-                <th>Estado</th>
-                <th>Dinheiro esperado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.page.items.map((s) => (
-                <tr key={s.id}>
-                  <td>
-                    <button data-row-open
-                      onClick={() => {
-                        setSelected(s.id);
-                        setMovementAfter(undefined);
-                        setOriginId(undefined);
-                      }}
-                    >
-                      {s.id.slice(0, 8)}
-                    </button>
-                  </td>
-                  <td title={s.device_id}>{s.device_id===client.context?.device_id?(client.deviceCode??s.device_id.slice(0,8)):s.device_id.slice(0,8)}</td>
-                  <td>{s.business_date}</td>
-                  <td>
-                    {s.status === "open" ? "Aberta" : "Fechada"}
-                  </td>
-                  <td>{money(s.expected_by_method.cash)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!d.page.items.length && <p>Nenhuma sessão.</p>}
-          <button
-            disabled={!d.page.next_cursor}
-            onClick={() => setAfter(d.page.next_cursor!)}
-          >
-            Próximas sessões
-          </button></>}
-          {d.id && (past||d.current) && (
-            <>
-              <h2>Livro da sessão {d.id.slice(0, 8)}</h2>
-              {originId && (
-                <p>
-                  Movimentos da venda selecionada.{" "}
-                  <button
-                    onClick={() => {
-                      setOriginId(undefined);
-                      setMovementAfter(undefined);
-                    }}
-                  >
-                    Ver toda a sessão
-                  </button>
-                </p>
-              )}
-              <div className="real-filters">
-                <label>
-                  Tipo de movimento
-                  <select
-                    value={kind}
-                    onChange={(e) => {
-                      setKind(e.target.value);
-                      setMovementAfter(undefined);
-                    }}
-                  >
-                    <option value="">Todos</option>
-                    {Object.entries({
-                      opening: "Abertura",
-                      supply: "Suprimento",
-                      withdrawal: "Sangria",
-                      sale: "Venda",
-                      refund: "Restituição",
-                      credit_receipt: "Recebimento de fiado",credit_reversal:"Reversão de recebimento de fiado",
-                    }).map(([key, label]) => (
-                      <option value={key} key={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Meio
-                  <select
-                    value={method}
-                    onChange={(e) => {
-                      setMethod(e.target.value);
-                      setMovementAfter(undefined);
-                    }}
-                  >
-                    <option value="">Todos</option>
-                    {Object.entries(methodNames).map(([key, label]) => (
-                      <option key={key} value={key}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <table className="real-table">
-                <thead>
-                  <tr>
-                    <th>Data</th>
-                    <th>Tipo</th>
-                    <th>Meio</th>
-                    <th>Valor</th>
-                    <th>Motivo</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {d.movements?.items.map((m) => (
-                    <tr key={m.id}>
-                      <td>{formatTime(m.occurred_at)}</td>
-                      <td>{movementNames[m.kind]??m.kind}</td>
-                      <td>{methodNames[m.method]}</td>
-                      <td>{money(m.amount_cents)}</td>
-                      <td>{m.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div className="real-actions">
-                <button
-                  disabled={!movementAfter}
-                  onClick={() => setMovementAfter(undefined)}
-                >
-                  Primeiros movimentos
-                </button>
-                <button
-                  disabled={!d.movements?.next_cursor}
-                  onClick={() => setMovementAfter(d.movements!.next_cursor!)}
-                >
-                  Próximos movimentos
-                </button>
-              </div>
-              {d.closure?.closure && (
-                <>
-                  <h3>Fechamento preservado</h3>
-                  {Object.entries(methodNames).map(([k, label]) => (
-                    <p key={k}>
-                      {label}: esperado{" "}
-                      {money(
-                        d.closure!.closure!.expected_by_method[
-                          k as keyof Totals
-                        ],
-                      )}
-                      , contado{" "}
-                      {money(
-                        d.closure!.closure!.counted_by_method[
-                          k as keyof Totals
-                        ],
-                      )}
-                      , diferença{" "}
-                      {money(
-                        d.closure!.closure!.difference_by_method[
-                          k as keyof Totals
-                        ],
-                      )}
-                    </p>
-                  ))}
-                </>
-              )}
-            </>
-          )}
-        </>
-      )}
-      {opening && client.local && (
-        <FormDialog
-          title="Abrir caixa"
-          fields={[
-            { key: "amount", label: "Dinheiro inicial (R$)", value: "0,00", selectOnFocus: true },
-          ]}
-          onClose={() => {
-            setAction(undefined);
-            window.location.hash = route.includes("retorno=venda")
-              ? openingForSale.current ? "/vendas/nova" : "/vendas"
-              : "/caixa";
-            openingForSale.current = false;
-          }}
-          onSubmit={async (v) => {
-            const time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone,
-              business_date = new Intl.DateTimeFormat("en-CA", {
-                timeZone: time_zone,
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-              }).format(new Date());
-            await client.mutate(
-              "cash.open",
-              {
-                input: {
-                  opening_cents: cents(v.amount),
-                  business_date,
-                  time_zone,
-                },
-              },
-              "cash-open",
-            );
-            openingForSale.current = route.includes("retorno=venda");
-            setAction(undefined);
-            data.reload();
-          }}
-        />
-      )}
-      {(action === "supply" || action === "withdrawal") && d?.current && (
-        <FormDialog
-          title={action === "supply" ? "Suprimento" : "Sangria"}
-          fields={[
-            { key: "amount", label: "Valor em dinheiro (R$)" },
-            { key: "reason", label: "Motivo" },
-          ]}
-          onClose={() => setAction(undefined)}
-          onSubmit={async (v) => {
-            await client.mutate(
-              action === "supply"
-                ? "cash.registerSupply"
-                : "cash.registerWithdrawal",
-              {
-                input: {
-                  session_id: d.current!.id,
-                  amount_cents: cents(v.amount),
-                  reason: v.reason,
-                },
-              },
-              "cash-movement",
-            );
-            data.reload();
-          }}
-        />
-      )}
-      {action === "closing" && d?.current && preview && (
-        <FormDialog
-          title="Conferência e fechamento"
-          description={Object.entries(methodNames)
-            .map(
-              ([k, l]) =>
-                l +
-                ": esperado " +
-                money(preview.expected_by_method[k as keyof Totals]),
-            )
-            .join(" · ")}
-          fields={[
-            ...Object.entries(methodNames).map(([key, label]) => ({
-              key,
-              label: label + " contado (R$)",
-              value: currency(preview.expected_by_method[key as keyof Totals]),
-            })),
-            {
-              key: "reason",
-              label: "Motivo da diferença (se houver)",
-              optional: true,
-            },
-          ]}
-          onClose={() => setAction(undefined)}
-          onSubmit={async (v) => {
-            await client.mutate(
-              "cash.close",
-              {
-                input: {
-                  session_id: d.current!.id,
-                  expected_version: preview.session_version,
-                  expected_device_seq: preview.previous_device_seq,
-                  counted_by_method: Object.fromEntries(
-                    Object.keys(methodNames).map((m) => [m, cents(v[m])]),
-                  ),
-                  reason: v.reason || null,
-                },
-              },
-              "cash-close:" + d.current!.id,
-            );
-            data.reload();
-          }}
-        />
-      )}
-    </section>
-  );
-}
+export {CashView} from './CashPanel';
 export function CatalogView({client,kind}:{client:Client;kind:'products'|'customers'|'categories'}) {
  const panel=<CatalogPanel key={kind} client={client} kind={kind}/>;
  return kind==='categories'?<DemoDialog title="Gerenciar categorias" eyebrow="Catálogo" className="operational-category-dialog" onClose={()=>{window.location.hash='/produtos'}}>{panel}<footer><button data-initial-focus className="sales-primary" onClick={()=>{window.location.hash='/produtos'}}>Concluir</button></footer></DemoDialog>:panel;
 }
 export function StockView({ client }: { client: Client }) {
+  const [query,setQuery]=useState('');
+  const term=useDebouncedValue(query.trim(),250);
   const [tab, setTab] = useState<"balances" | "movements">("balances"),
     [after, setAfter] = useState<string>(),
     [move, setMove] = useState<{
@@ -828,9 +392,10 @@ export function StockView({ client }: { client: Client }) {
       () =>
         client.call<Page<Record<string, unknown>>>(
           "stock." + (tab === "balances" ? "getBalances" : "getMovements"),
-          { query: { limit: 50, ...(after ? { after } : {}) } },
+          { query: { limit: 50, ...(after ? { after } : {}), ...(tab==='balances'&&term?{q:term}:{}) } },
         ),
-      tab + ":" + after,
+      tab + ":" + after + ':' + (tab==='balances'?term:''),
+      {enabled:tab!=='balances'||query.trim()===term},
     );
   return (
     <section className="real-page operational-stock">
@@ -856,7 +421,8 @@ export function StockView({ client }: { client: Client }) {
           Movimentos
         </button>
       </div>
-      <Load {...data} loading={data.loading && !data.data} />
+      {tab==='balances'&&<div className="real-filters stock-search-filters"><label className="stock-search">Buscar no estoque<span className="search-field"><AppIcon name="search" size={18}/><input type="search" maxLength={120} placeholder="Nome, código ou código de barras" value={query} onChange={event=>{setQuery(event.target.value);setAfter(undefined)}}/></span></label>{query&&<button className="sales-text-button" onClick={()=>{setQuery('');setAfter(undefined)}}>Limpar busca</button>}</div>}
+      <Load {...data} loading={data.loading || tab==='balances'&&query.trim()!==term} />
       {data.data && (
         <>
           <Coverage scope={data.data.scope} as_of={data.data.as_of} />
@@ -887,7 +453,7 @@ export function StockView({ client }: { client: Client }) {
                     {tab === "balances" &&
                     client.local &&
                     client.context?.permissions.includes("stock.adjust") ? (
-                      <button onClick={() => setMove(r as typeof move)}>
+                      <button disabled={data.loading||Boolean(data.error)} onClick={() => setMove(r as typeof move)}>
                         Entrada ou contagem
                       </button>
                     ) : (
@@ -962,14 +528,6 @@ export function StockView({ client }: { client: Client }) {
   );
 }
 export function ReportsView({ client }: { client: Client }) {
-  const [savedFilter] = useState(() =>
-    client.remember<{
-      from: string;
-      to: string;
-      time_zone: string;
-      group?: "day" | "hour";
-    }>("report-filter"),
-  );
   const [today] = useState(() =>
     new Intl.DateTimeFormat("en-CA", {
       year: "numeric",
@@ -977,34 +535,15 @@ export function ReportsView({ client }: { client: Client }) {
       day: "2-digit",
     }).format(new Date()),
   );
-  const [from, setFrom] = useState(() =>
-      savedFilter
-        ? new Intl.DateTimeFormat("en-CA", {
-            timeZone: savedFilter.time_zone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-          }).format(new Date(savedFilter.from))
-        : today,
-    ),
-    [to, setTo] = useState(() =>
-      savedFilter
-        ? new Intl.DateTimeFormat("en-CA", {
-            timeZone: savedFilter.time_zone,
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-          }).format(new Date(Date.parse(savedFilter.to) - 1))
-        : today,
-    ),
+  const [from, setFrom] = useState(today),
+    [to, setTo] = useState(today),
     [zone, setZone] = useState(
-      savedFilter?.time_zone ??
-        Intl.DateTimeFormat().resolvedOptions().timeZone,
+      () => Intl.DateTimeFormat().resolvedOptions().timeZone,
     ),
     [filter, setFilter] = useState(
-      () => savedFilter ?? periodForDays(today, today, zone),
+      () => periodForDays(today, today, zone),
     ),
-    [group, setGroup] = useState<"day" | "hour">(savedFilter?.group ?? "day"),
+    [group, setGroup] = useState<"day" | "hour">("day"),
     [periodError, setPeriodError] = useState(""),
     data = useData(
       () =>
@@ -1012,8 +551,9 @@ export function ReportsView({ client }: { client: Client }) {
       JSON.stringify(filter) + group,
     );
   useEffect(() => {
-    client.remember("report-filter", { ...filter, group });
-  }, [client, filter, group]);
+    client.forget("report-filter");
+    client.forget("report-detail");
+  }, [client]);
   return (
     <section className="real-page operational-reports">
       <PageHeading title="Relatórios" description="Consulte vendas, estornos e resultados do período."/>
@@ -1193,6 +733,7 @@ function SyncView({ client }: { client: Client }) {
               proposals: (
                 await client.call<Page<Proposal>>("catalog.getPending", {})
               ).items,
+              settings: await client.call<Settings>('settings.get'),
             }
           : {
               local: false as const,
@@ -1200,6 +741,7 @@ function SyncView({ client }: { client: Client }) {
                 .items,
             },
       "sync",
+      {keepPreviousData:true},
     ),
     [message, setMessage] = useState(""),
     [confirming, setConfirming] = useState<string>(),
@@ -1213,6 +755,7 @@ function SyncView({ client }: { client: Client }) {
       </header>
         <p className="operational-section-description">Acompanhe os envios e consulte informações para suporte. As operações salvas neste terminal são preservadas.</p>
       <Load {...data} loading={data.loading && !data.data} />
+      <QueryStatus loading={Boolean(d)&&data.loading} stale={Boolean(d&&data.error)} loadingText="Atualizando envios e impedimentos…" staleText="Mostrando a última consulta; os impedimentos conhecidos permanecem visíveis até uma nova leitura bem-sucedida."/>
       <RecoveryPanel client={client} />
       {message && <p role="status">{message}</p>}
       {d?.local ? (
@@ -1233,16 +776,16 @@ function SyncView({ client }: { client: Client }) {
           ))}
           <dl className="real-details">
             <div>
-              <dt>Pendentes</dt>
+              <dt>Aguardando envio</dt>
               <dd>{d.status.pending}</dd>
             </div>
             <div>
-              <dt>Confirmadas</dt>
+              <dt>Envios recebidos</dt>
               <dd>{d.status.acknowledged}</dd>
             </div>
             <div>
               <dt>Impedimentos</dt>
-              <dd>{d.status.conflicts}</dd>
+              <dd>{knownImpediments(d.status,d.conflicts,d.settings.requests?.items)}</dd>
             </div>
             <div>
               <dt>Último contato</dt>
@@ -1253,10 +796,10 @@ function SyncView({ client }: { client: Client }) {
               <dd>{formatTime(d.status.last_receipt_at)}</dd>
             </div>
             <div>
-              <dt>Estado</dt>
+              <dt>Estado do transporte</dt>
               <dd>
                 {d.status.phase} ·{" "}
-                {d.status.last_code ?? "sem impedimento informado"}
+                {d.status.last_code ?? "sem código de transporte"}
               </dd>
             </div>
           </dl>
@@ -1268,19 +811,23 @@ function SyncView({ client }: { client: Client }) {
             .
           </p>
           <ManualSync client={client} onFinished={data.reload} />
+          <p role="status">{syncSummary(d.status,d.conflicts,d.settings.requests?.items)}</p>
+          <p>Envios recebidos contam recibos de transporte. Uma proposta de configuração pode continuar aguardando confirmação ou em conflito mesmo com zero operações aguardando envio.</p>
+          <section className="settings-card"><h2>Configurações de estoque</h2><StockPolicyStatus settings={d.settings} local actions={request=><SettingsRequestActions client={client} settings={d.settings} request={request} onChanged={data.reload}/>}/><a href="#/configuracoes/estoque">Ver nas configurações</a></section>
           <p>
             O envio manual não ativa a agenda automática. Operações e IDs são
             preservados.
           </p>
           <h2>Operações impedidas</h2>
-          {!d.conflicts.length && <p>Nenhum impedimento conhecido.</p>}
+          {!d.conflicts.length && <p>{knownImpediments(d.status,d.conflicts,d.settings.requests?.items)?'Há impedimento informado no resumo; os detalhes podem estar nas solicitações de configuração acima.':'Nenhum impedimento listado nesta consulta.'}</p>}
           {d.conflicts.map((c) => (
             <article className="real-notice" key={c.operation_id}>
               <p>
                 {c.event_type} · sequência {c.device_seq} · {c.code}
               </p>
               <code>{c.operation_id}</code>
-              {client.context?.permissions.includes("recovery.manage") &&
+              <p>{conflictExplanation(c.code,c.event_type)}</p>
+              {c.event_type.startsWith('settings.')?<a href={'#/configuracoes/estoque?solicitacao='+encodeURIComponent(c.operation_id)}>Revisar original</a>:client.context?.permissions.includes("recovery.manage") &&
                 client.context.permissions.includes("users.manage") && (
                   <button
                     onClick={() => {
@@ -1304,7 +851,7 @@ function SyncView({ client }: { client: Client }) {
                 {String(p.proposal.name ?? p.entity_type)} · base{" "}
                 {p.base_version} · {p.status}
               </p>
-              {canConfirmCatalog(client, p.entity_type) && (
+              {p.entity_type==='settings'?<a href={'#/configuracoes/estoque?solicitacao='+encodeURIComponent(p.intention_id)}>Revisar proposta de estoque</a>:canConfirmCatalog(client, p.entity_type) && (
                   <button
                     disabled={Boolean(confirming)}
                     onClick={() => {

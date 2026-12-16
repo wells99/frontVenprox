@@ -112,7 +112,7 @@ const capture=async(name,target=page)=>{
   await writeFile(join(output,name),Buffer.from(png,'base64'));
   screenshots.push({name,url:target.url(),viewport:await target.evaluate(()=>({width:innerWidth,height:innerHeight,scale:devicePixelRatio}))});
 };
-const settle=async()=>{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));await page.getByText('Carregando dados…',{exact:true}).waitFor({state:'hidden'});};
+const settle=async()=>{await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));await page.waitForFunction(()=>![...document.querySelectorAll('[role="status"]')].some(node=>node.textContent==='Carregando dados…'));};
 try {
   await new Promise(done=>server.listen(0,networkCut?'0.0.0.0':'127.0.0.1',done));origin='http://127.0.0.1:'+server.address().port;
   if(networkCut){

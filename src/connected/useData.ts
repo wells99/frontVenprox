@@ -24,7 +24,7 @@ export function useData<T>(
           setState(previous=>({
             key,
             version,
-            ...(options.keepPreviousData&&previous.data?{data:previous.data}:{}),
+            ...((options.keepPreviousData||previous.key===key)&&previous.data?{data:previous.data}:{}),
             error: e instanceof Error ? e.message : "Consulta indisponível.",
           }));
       });
@@ -36,7 +36,8 @@ export function useData<T>(
   return state.key === key && state.version === version
     ? { ...state, loading: false, reload: () => refresh((n) => n + 1) }
     : {
-        data: options.keepPreviousData ? state.data : undefined,
+        // Refresh the same query without unmounting its table or resetting scroll.
+        data: options.keepPreviousData || state.key === key ? state.data : undefined,
         error: undefined,
         loading: true,
         reload: () => refresh((n) => n + 1),

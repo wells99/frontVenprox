@@ -1,4 +1,4 @@
-import { UpcomingFeature } from "./presentation";
+import {RecoveryPanel} from './RecoveryPanel';
 import { CreditView } from './CreditView';
 import {
   useEffect,
@@ -14,6 +14,7 @@ import { useListNavigation } from "./useListNavigation";
 import { navigation } from "../navigation";
 import { AppIcon } from "../ui/AppIcon";
 import { Client, ServiceError } from "../services/client";
+import { watchTerminalSession } from "../services/session-expiry";
 import type { Context } from "../services/models";
 import { Checkout } from "./Checkout";
 import { ConnectedBillsArea } from "./ConnectedBillsArea";
@@ -100,7 +101,7 @@ function OperationalApp() {
     section = route.replace(/^\//, "").split("/")[0],
     active = navigation.find((n) => n.id === section) ?? navigation[0];
   useEffect(() => {
-    client.setAuthenticationHandler(() => setContext(null));
+    client.setAuthenticationHandler((error) => { setContext(null); if (error) setFailure(error.message); });
     let alive = true;
     void client
       .boot()
@@ -126,6 +127,9 @@ function OperationalApp() {
       client.setAuthenticationHandler(undefined);
     };
   }, [client]);
+  useEffect(() => {
+    if (context) return watchTerminalSession(client);
+  }, [client, context]);
   useEffect(()=>{
     if(context){loginEdited.current=false;return;}
     if(!client.local)return;
@@ -303,7 +307,7 @@ function OperationalApp() {
     content = <ReportsView client={client} />;
   else if (active.id === "configuracoes")
     content = route.includes("/recuperacao") ? (
-      <section className="real-page"><header className="real-heading"><h1>Recuperação de dados</h1><a href="#/configuracoes/envios">Voltar ao suporte</a></header><p className="real-coverage">As ferramentas de cópia e validação continuam disponíveis em Envios e suporte.</p><UpcomingFeature name="Assistente de recuperação" description="O assistente completo de recuperação ainda está em preparação. As ferramentas atuais de inspeção, cópia e validação isolada continuam disponíveis em Envios e suporte."/></section>
+      <section className="real-page"><header className="real-heading"><h1>Recuperação de dados</h1><a href="#/configuracoes/envios">Voltar ao suporte</a></header><RecoveryPanel client={client}/></section>
     ) : (
       <SettingsView client={client} route={route} />
     );

@@ -22,12 +22,13 @@ export async function checkPaymentCatalog({page,capture,settle,inspect,checks,re
   checks.push('create_category_offline_product_code_mirror_independent_suffix_and_complete_category_filter');
 
   await page.getByRole('link',{name:'Caixa',exact:true}).click();await settle();
-  const actions=page.locator('.cash-session-actions'),buttons=actions.getByRole('button');
-  const boxes=await Promise.all([0,1,2].map(i=>buttons.nth(i).boundingBox()));
-  assert.equal(await actions.evaluate(node=>getComputedStyle(node).gap),'16px');
-  assert.ok(boxes.every(box=>Math.abs(box.y-boxes[0].y)<1));
-  const heading=await page.locator('.cash-session-heading > strong').boundingBox(),cards=await page.locator('.cash-money-cards').boundingBox();
-  assert.ok(boxes[0].y>heading.y+heading.height);assert.ok(cards.y>=boxes[0].y+boxes[0].height);await capture('caixa-acoes-agrupadas.png');
+  const summary=page.locator('.cash-current-summary');
+  await summary.getByRole('button',{name:'Suprimento',exact:true}).waitFor();
+  assert.equal(await summary.getByRole('button',{name:'Sangria',exact:true}).isEnabled(),true);
+  assert.equal(await summary.getByRole('link',{name:'Receber fiado',exact:true}).isVisible(),true);
+  assert.equal(await page.locator('.cash-payments .cash-payment-row').count(),4);
+  assert.equal(await page.locator('.cash-movements-panel').getByRole('button',{name:'Conferir e fechar',exact:true}).isEnabled(),true);
+  await page.getByText('Dinheiro esperado na gaveta',{exact:true}).first().waitFor();await capture('caixa-tres-colunas.png');
 
   await page.getByRole('link',{name:'Contas a Pagar',exact:true}).click();await settle();
   await page.getByRole('button',{name:/Nova conta/}).click();await page.getByLabel('É recorrente?',{exact:true}).check();
@@ -39,7 +40,7 @@ export async function checkPaymentCatalog({page,capture,settle,inspect,checks,re
   await page.getByRole('link',{name:'Relatórios',exact:true}).click();await settle();
   const grouping=page.getByLabel('Agrupar',{exact:true});
   assert.ok(parseFloat(await grouping.evaluate(node=>getComputedStyle(node).paddingLeft))>=8);assert.equal(await grouping.locator('..').evaluate(node=>getComputedStyle(node).gap),'8px');await grouping.scrollIntoViewIfNeeded();await capture('relatorios-agrupar-espacamento.png');
-  checks.push('cash_actions_below_session_gap_16_recurrence_responsive_and_report_select_spacing');
+  checks.push('cash_three_columns_real_actions_four_methods_recurrence_responsive_and_report_select_spacing');
 
   await page.getByRole('link',{name:'Clientes',exact:true}).click();await settle();await page.getByRole('button',{name:'Fiado',exact:true}).click();await settle();
   const launch=async(reason)=>{await page.getByLabel('Motivo · obrigatório',{exact:true}).fill(reason);await page.getByRole('button',{name:'Salvar lançamento',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});await settle();};
@@ -48,7 +49,8 @@ export async function checkPaymentCatalog({page,capture,settle,inspect,checks,re
   const payment=inspect("SELECT id FROM credit_entries WHERE reason='Pagamento de quatro reais UX'").id;
   assert.equal(inspect("SELECT SUM(amount_cents) AS n FROM cash_movements WHERE kind='sale' AND origin_id='"+payment+"'").n,400);
   await page.getByRole('link',{name:'Vendas',exact:true}).click();await settle();
-  const paymentRow=page.locator('tbody tr').filter({hasText:'Pagamento - Cliente QA editado'}).filter({hasText:'R$ 4,00'});await paymentRow.waitFor();await capture('pagamento-fiado-na-lista-de-vendas.png');await paymentRow.locator('.sale-number').click();await settle();
+  const paymentCustomer=inspect("SELECT c.name FROM customers c JOIN credit_entries e ON e.customer_id=c.id WHERE e.id='"+payment+"'").name;
+  const paymentRow=page.locator('tbody tr').filter({hasText:'Pagamento - '+paymentCustomer}).filter({hasText:'R$ 4,00'});await paymentRow.waitFor();await capture('pagamento-fiado-na-lista-de-vendas.png');await paymentRow.locator('.sale-number').click();await settle();
   await page.getByRole('link',{name:'Reverter pelo fiado do cliente',exact:true}).waitFor();await page.getByText('Pagamento de quatro reais UX',{exact:true}).first().waitFor();await capture('pagamento-fiado-observacoes-e-reversao.png');
   assert.equal(await page.getByRole('button',{name:'Cancelar integralmente e restituir',exact:true}).count(),0);
   await page.getByRole('link',{name:'Voltar ao histórico',exact:true}).last().click();await settle();

@@ -1,6 +1,7 @@
 import { ServiceError, type Client } from "./client";
 import { syncManually } from "./manual-sync";
 import type { Page, Proposal, Settings } from "./models";
+import { settingsSaveMessage } from './settings-state';
 
 type CatalogKind = "products" | "customers" | "categories" | "settings";
 type SaveBody = { id?: string; input: Record<string, unknown> };
@@ -77,7 +78,8 @@ export async function saveCatalogChange(
     : !client.local ? kind + (creating ? ".create" : ".update")
     : kind === "customers" && creating ? "customers.createMinimal"
     : kind + ".propose" + (creating ? "Create" : "Update");
-  await client.mutate(type, body, key);
+  const result = await client.mutate(type, body, key);
+  if (kind === 'settings') return settingsSaveMessage(result);
   if (!client.local) return "Cadastro salvo.";
   const label = { products: "Produto salvo", customers: "Cliente salvo", categories: "Categoria salva", settings: "Configuração salva" }[kind];
   return label + " neste terminal.";

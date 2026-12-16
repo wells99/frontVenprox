@@ -274,16 +274,22 @@ export function Checkout({
         );
         client.forget("draft-ui");
         onDone(result.completion.sale.id);
+        return;
       } catch (error) {
-        setError(
-          error instanceof Error
-            ? error.message
-            : "Resultado ainda não confirmado.",
-        );
+        // Older releases persisted even a rolled-back stock rejection. Once
+        // that rejection is confirmed, save the visible items and review their
+        // payment instead of making the operator repeat the stale attempt.
+        if (!(error instanceof ServiceError && error.code === "INSUFFICIENT_LOCAL_STOCK" && !error.retryable)) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Resultado ainda não confirmado.",
+          );
+          return;
+        }
       } finally {
         setBusy(false);
       }
-      return;
     }
     if (!data.data?.session) {
       window.location.hash = "/caixa/abertura?retorno=venda";
@@ -436,7 +442,7 @@ export function Checkout({
         </header>
         <Load {...data} />
         <form
-          className="product-search"
+          className="product-search product-search-actions"
           onSubmit={(e) => {
             e.preventDefault();
             if (found[highlight]) add(found[highlight]);
@@ -485,17 +491,11 @@ export function Checkout({
               onChange={(e) => setQuantity(e.target.value)}
             />
           </label>
-          <button
-            type="button"
-            className="sales-secondary"
-            disabled={
-              data.data?.settings.store.stock_policy === "require_stock"
-            }
-            onClick={() => setManual(true)}
-          >
-            <AppIcon name="add" size={16}/> Item avulso
+          <button type="submit" className="sales-primary" disabled={!found[highlight] || products.loading}>
+            <AppIcon name="add" size={16}/> Adicionar
           </button>
         </form>
+        <div className="checkout-search-footer">
         <div
           className="checkout-search-status"
           role="status"
@@ -508,13 +508,21 @@ export function Checkout({
                 Tentar busca novamente
               </button>
             </span>
-          ) : products.loading || productTerm !== query ? (
+          ) : products.loading || productTerm !== query.trim() ? (
             "Buscando produtos…"
           ) : found.length ? (
             ""
           ) : (
             "Nenhum produto confirmado encontrado."
           )}
+        </div>
+          {data.data?.settings.store.stock_policy === "permissive" && <button
+            type="button"
+            className="sales-secondary checkout-manual-item"
+            onClick={() => setManual(true)}
+          >
+            <AppIcon name="add" size={16}/> Item avulso
+          </button>}
         </div>
         {error && (
           <p className="real-error" role="alert">
@@ -600,13 +608,13 @@ export function Checkout({
             ))}
           </tbody>
         </table></div>}
-        {!lines.length&&<div className="cart-empty"><AppIcon name="cart" size={42}/><h3>Sua venda começa aqui</h3><p>Busque um produto ou adicione um item avulso.</p></div>}
+        {!lines.length&&<div className="cart-empty"><AppIcon name="cart" size={42}/><h3>Sua venda começa aqui</h3><p>{data.data?.settings.store.stock_policy === "permissive" ? 'Busque um produto ou adicione um item avulso.' : 'Busque um produto cadastrado para adicionar à venda.'}</p></div>}
       </div>
       <aside className="checkout-summary" aria-label="Resumo da venda">
         <p className="real-coverage">
           {data.data?.settings.store.stock_policy === "require_stock"
             ? "Estoque estrito somente neste terminal."
-            : "Estoque permissivo; avulsos permitidos."}
+            : data.data?.settings.store.stock_policy === "permissive" ? "Estoque permissivo; avulsos permitidos." : "Consultando política de estoque…"}
         </p>
         <div className="draft-heading"><strong>{lines.length} {lines.length===1?'item':'itens'}</strong><span>{lines.reduce((sum,line)=>sum+line.quantity_milli/1000,0)} unidades</span><small>{data.data?.session
             ? "Sessão " + data.data.session.id.slice(0, 8)

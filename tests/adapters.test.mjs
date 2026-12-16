@@ -7,6 +7,33 @@ try{({Client,ServiceError}=await vite.ssrLoadModule('/src/services/client.ts'));
 function storage(){const values=new Map();return {getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k),values}}
 const context={store_id:'store',device_id:'terminal',user_id:'user',permissions:['sales.read','sales.create'],expires_at:'2027-01-01',authorization_origin:'online'}
 
+test('venda recusada sem saldo libera a tentativa anterior; troca de produto e nova venda usam outra intenção',async()=>{
+  const sent=[],client=new Client({storage:storage(),native:{'sales.complete':async body=>{
+    sent.push(structuredClone(body));
+    if(body.input.expected_draft_version===1)return {error:{code:'INSUFFICIENT_LOCAL_STOCK',retryable:false}};
+    return {data:{completion:{sale:{id:body.input.sale_id}}},meta:{request_id:'stock-test'}};
+  }}});client.context=context;
+  const input={sale_id:'draft',expected_draft_version:1};
+  await assert.rejects(client.mutate('sales.complete',{input},'sale-complete'),e=>e.code==='INSUFFICIENT_LOCAL_STOCK');
+  assert.equal(client.pending().length,0);
+  await client.mutate('sales.complete',{input:{...input,expected_draft_version:2}},'sale-complete');
+  assert.notEqual(sent[0].intention_id,sent[1].intention_id);assert.equal(sent[1].input.expected_draft_version,2);
+  // Also recover attempts persisted by the previous release.
+  client.remember('intents',[{type:'sales.complete',body:sent[0],key:'sale-complete'}]);
+  await assert.rejects(client.retry(client.pending()[0]),e=>e.code==='INSUFFICIENT_LOCAL_STOCK');assert.equal(client.pending().length,0);
+});
+
+test('venda com resposta incerta mantém corpo e intenção originais, inclusive erro de estoque retryable',async()=>{
+  for(const mode of ['network','retryable','unrelated']){
+    let fail=true;const sent=[],client=new Client({storage:storage(),native:{'sales.complete':async body=>{
+      sent.push(structuredClone(body));if(fail){if(mode==='network')throw Error('lost');return {error:{code:mode==='retryable'?'INSUFFICIENT_LOCAL_STOCK':'VERSION_CONFLICT',retryable:mode==='retryable'}};}
+      return {data:{completion:{sale:{id:'sale'}}},meta:{request_id:'stock-test'}};
+    }}});client.context=context;
+    await assert.rejects(client.mutate('sales.complete',{input:{sale_id:'sale'}},'sale-complete'));assert.equal(client.pending().length,1);
+    const frozen=structuredClone(client.pending()[0]);fail=false;await client.retry(frozen);assert.deepEqual(sent[0],sent[1]);assert.equal(client.pending().length,0);
+  }
+});
+
 test('fiado: rejeição transacional permite corrigir, resposta incerta preserva intenção',async()=>{
   const cache=storage();let reject=true,lose=false;const received=new Map();
   const bridge={'credit.record':async body=>{if(reject)return {error:{code:'CREDIT_INSUFFICIENT_BALANCE',retryable:false}};received.set(body.intention_id,structuredClone(body));if(lose)throw Error('response lost');return {data:{entry:{id:body.intention_id},balance_cents:0,version:1},meta:{request_id:'test'}}}};

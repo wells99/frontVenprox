@@ -2,10 +2,11 @@ import { useState } from 'react';
 import type { Client } from '../services/client';
 import type { Settings } from '../services/models';
 export function SessionSettings({client,terminal,onSaved}:{client:Client;terminal:NonNullable<Settings['terminal']>;onSaved:()=>void}) {
-  const [hours,setHours]=useState(String(terminal.session_hours??1)),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+  const [hours,setHours]=useState(String(terminal.session_hours??24)),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const manage=client.context?.permissions.includes('settings.manage');
   return <section className="session-settings" aria-labelledby="session-settings-title">
     <h2 id="session-settings-title">Acesso neste terminal</h2>
+    <p>O padrão no Windows é 24 horas. Escolha um prazo menor para solicitar login com mais frequência. A alteração vale no próximo login.</p>
     <p>A entrada offline usa a autorização emitida no último login online. A administração da loja define sua validade. Cada sessão respeita a duração abaixo e o vencimento dessa autorização.</p>
     <p>{client.offlineExpiresAt ? `Seu acesso offline está preparado neste computador até ${new Date(client.offlineExpiresAt).toLocaleString('pt-BR')}.` : 'Seu acesso offline precisa ser preparado ou renovado. Faça uma entrada online com o servidor disponível.'}</p>
     <p>Sair ou entrar novamente sem internet não renova a autorização. Cada usuário precisa fazer sua própria entrada online neste computador.</p>

@@ -39,6 +39,7 @@ const messages: Record<string, string> = {
   INVALID_CREDIT_CASH: "Confira o registro no caixa; reversões devem compensar o movimento original.",
 
   AUTHENTICATION_REQUIRED: "Entre novamente para continuar.",
+  SESSION_EXPIRED: "O prazo deste login terminou. Entre novamente para continuar. Seus rascunhos e tentativas pendentes foram preservados.",
   INVALID_CREDENTIALS: "Login ou senha inválidos.",
   REMOTE_AUTH_FAILED: "Não foi possível entrar. Confira a conexão e tente novamente.",
   IDENTITY_SERVER_UNAVAILABLE: "Não foi possível entrar. Confira a conexão e tente novamente.",
@@ -70,9 +71,15 @@ const messages: Record<string, string> = {
     "O produto mudou. Revise o catálogo antes de confirmar.",
   CASH_SESSION_REQUIRED: "Abra o caixa deste terminal antes de vender.",
   CATALOG_CONFIRMATION_PENDING: "A alteração ainda não foi atualizada neste terminal. Envie e atualize para conferir a confirmação.",
+  SETTINGS_PROPOSAL_PENDING: "Já existe uma solicitação de estoque pendente. Conclua ou revise a existente antes de criar outra.",
+  SETTINGS_ACTION_BUSY: "Uma ação de estoque está em andamento. Aguarde o resultado antes de continuar.",
+  SETTINGS_STATUS_UNAVAILABLE: "Não foi possível comprovar o desfecho desta configuração. Atualize o aplicativo e confira a solicitação antes de tentar outra alteração.",
+  CATALOG_VERSION_CONFLICT: "A política mudou de versão. Atualize a consulta e revise a solicitação sobre a versão atual.",
   LOCAL_CATEGORY_CREATION_NOT_SUPPORTED: "Crie novas categorias na web. As categorias existentes podem ser editadas neste terminal.",
   CASH_SESSION_CLOSED: "A sessão de caixa foi fechada. Confira o caixa atual.",
-  INSUFFICIENT_LOCAL_STOCK: "Saldo local insuficiente. Revise os itens.",
+  CASH_SESSION_MISMATCH: "A consulta retornou outra sessão ou terminal. Os dados não foram exibidos; atualize o caixa.",
+  CLOSURE_STALE: "O caixa mudou após a prévia. Feche esta conferência e confira os valores novamente.",
+  INSUFFICIENT_LOCAL_STOCK: "Saldo local insuficiente. Confira as quantidades dos itens e o saldo em Estoque antes de tentar novamente.",
   INTENTION_PENDING:
     "Existe uma tentativa anterior pendente. Retome essa tentativa antes de alterar os valores.",
   REPORT_OUT_OF_RANGE:
@@ -108,6 +115,11 @@ export class Client {
   }
   private intentionVersion = 0;
   private intentionListeners = new Set<() => void>();
+  private mutationListeners=new Set<(type:string)=>void>();
+  subscribeMutations=(listener:(type:string)=>void)=>{
+    this.mutationListeners.add(listener);
+    return ()=>{this.mutationListeners.delete(listener);};
+  };
   subscribeIntentions = (listener: () => void) => {
     this.intentionListeners.add(listener);
     return () => {
@@ -130,9 +142,22 @@ export class Client {
     this.offlineEnabled = status.offline_enabled ?? false;
     this.offlineExpiresAt = status.offline_expires_at ?? "";
   }
-  private onAuthenticationRequired?: () => void;
-  setAuthenticationHandler(handler: (() => void) | undefined) {
+  private onAuthenticationRequired?: (error?: ServiceError) => void;
+  private terminalSessionExpired = false;
+  setAuthenticationHandler(handler: ((error?: ServiceError) => void) | undefined) {
     this.onAuthenticationRequired = handler;
+  }
+  expireSession(now = this.clock()) {
+    if (!this.local || !this.context) return false;
+    const deadline = Math.min(Date.parse(this.sessionExpiresAt || this.context.expires_at), Date.parse(this.context.expires_at));
+    if (!Number.isFinite(deadline) || now < deadline) return false;
+    const code = this.context.authorization_origin === "offline" && now >= Date.parse(this.context.expires_at)
+      ? "OFFLINE_AUTHORIZATION_EXPIRED" : "SESSION_EXPIRED";
+    this.context = null;
+    this.sessionExpiresAt = "";
+    this.terminalSessionExpired = true;
+    this.onAuthenticationRequired?.(new ServiceError(code));
+    return true;
   }
   async reconcileDraftFailure() {
     const item = this.pending().find((p) => p.key === "draft-save");
@@ -176,17 +201,20 @@ export class Client {
   private storage: Storage;
   private native?: Window["venprox"];
   private fetcher: typeof fetch;
+  private clock: () => number;
   constructor(
     options: {
       native?: Window["venprox"];
       storage?: Storage;
       fetcher?: typeof fetch;
+      clock?: () => number;
     } = {},
   ) {
     this.native = options.native;
     this.local = Boolean(options.native);
     this.storage = options.storage ?? window.localStorage;
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+    this.clock = options.clock ?? Date.now;
     this.csrf = this.storage.getItem("venprox.csrf") ?? "";
   }
   private key() {
@@ -206,6 +234,8 @@ export class Client {
     this.storage.removeItem(this.key() + ":" + key);
   }
   async call<T = Body>(type: string, body: Body = {}): Promise<T> {
+    if (this.local && !type.startsWith("auth.") && !type.startsWith("device.") && (this.terminalSessionExpired || this.expireSession()))
+      throw new ServiceError("AUTHENTICATION_REQUIRED");
     const authenticatedContext = this.context;
     let response: Envelope;
     if (this.native) {
@@ -245,13 +275,14 @@ export class Client {
     }
     if (response.error) {
       if (
-        ["AUTHENTICATION_REQUIRED", "CSRF_REJECTED"].includes(
+        ["AUTHENTICATION_REQUIRED", "CSRF_REJECTED", ...(this.local ? ["OFFLINE_AUTHORIZATION_EXPIRED"] : [])].includes(
           response.error.code,
         ) &&
         this.context === authenticatedContext
       ) {
         this.context = null;
-        this.onAuthenticationRequired?.();
+        if (this.local) this.terminalSessionExpired = true;
+        this.onAuthenticationRequired?.(new ServiceError(response.error.code));
       }
       throw new ServiceError(response.error.code, response.error.retryable);
     }
@@ -294,6 +325,7 @@ export class Client {
       this.local ? "auth.getContext" : "auth.me",
     );
     this.context = result.context;
+    this.terminalSessionExpired = false;
     this.sessionExpiresAt = result.session_expires_at ?? result.context.expires_at;
     const profile = this.remember<{ label?: unknown }>("profile");
     this.label = typeof profile?.label === "string" ? profile.label : "";
@@ -314,6 +346,7 @@ export class Client {
       result = await this.call<LoginResult>("auth.loginOffline", { login, password });
     }
     this.context = result.context;
+    this.terminalSessionExpired = false;
     this.sessionExpiresAt = result.session_expires_at ?? result.context.expires_at;
     this.label = result.user?.name ?? login.trim();
     this.remember("profile", { label: this.label });
@@ -389,6 +422,7 @@ export class Client {
           (r) => r.body.intention_id !== item.body.intention_id,
         ),
       );
+      for(const listener of this.mutationListeners){try{listener(item.type);}catch{/* A view refresh cannot invalidate an acknowledged commit. */}}
       return result;
     } catch (error) {
       const catalog =
@@ -407,10 +441,15 @@ export class Client {
         "VERSION_CONFLICT",
       ];
       // These explicit catalog rejections occur before commit or roll the complete transaction back.
-      // Credit rejections below also guarantee rollback. Uncertain responses retain their original ID/body.
+      // Credit and explicit insufficient-stock rejections also guarantee rollback.
+      // Uncertain responses retain their original ID/body.
       if (
         error instanceof ServiceError &&
-        (item.type==='sales.reverse'&&error.code==='CREDIT_PAYMENT_REVERSAL_REQUIRED' || catalog && rejected.includes(error.code) || item.type==='credit.record' && ['CREDIT_VERSION_CONFLICT','CREDIT_INSUFFICIENT_BALANCE','CREDIT_ALREADY_REVERSED','CREDIT_REASON_REQUIRED','INVALID_CREDIT_VALUE','INVALID_CREDIT_METHOD','INVALID_CREDIT_CASH','INVALID_CREDIT_REVERSAL','CASH_SESSION_REQUIRED','PERMISSION_DENIED','ENTITY_NOT_FOUND'].includes(error.code)) &&
+        (item.type==='sales.complete'&&!error.retryable&&error.code==='INSUFFICIENT_LOCAL_STOCK'
+          || item.type==='cash.close'&&error.code==='CLOSURE_STALE'
+          || item.type==='settings.change'&&['SETTINGS_PROPOSAL_PENDING','VERSION_CONFLICT','INVALID_COMMAND','INVALID_STOCK_POLICY','STRICT_SCOPE_ACKNOWLEDGEMENT_REQUIRED'].includes(error.code)
+          || item.type==='sync.submitResolution'&&item.key==='settings-resolution:'+item.body.operation_id&&['CATALOG_VERSION_CONFLICT','SYNC_RESOLUTION_VERSION_CONFLICT','SYNC_RESOLUTION_PATCH_REQUIRED','SYNC_RESOLUTION_ACTION_INVALID','INVALID_COMMAND'].includes(error.code)
+          || item.type==='sales.reverse'&&error.code==='CREDIT_PAYMENT_REVERSAL_REQUIRED' || catalog && rejected.includes(error.code) || item.type==='credit.record' && ['CREDIT_VERSION_CONFLICT','CREDIT_INSUFFICIENT_BALANCE','CREDIT_ALREADY_REVERSED','CREDIT_REASON_REQUIRED','INVALID_CREDIT_VALUE','INVALID_CREDIT_METHOD','INVALID_CREDIT_CASH','INVALID_CREDIT_REVERSAL','CASH_SESSION_REQUIRED','PERMISSION_DENIED','ENTITY_NOT_FOUND'].includes(error.code)) &&
         this.context
       )
         this.remember(
@@ -452,6 +491,8 @@ export class Client {
       return post("/admin/users/" + b.id, b.input as Body, "PATCH");
     if (type === "admin.revokeDevice")
       return post("/admin/devices/" + b.id + "/revoke", b.input as Body);
+    if (type === "query.cashSummary") return get(`/cash-sessions/${b.id}/summary`);
+    if (type === "query.cashRanking") return get("/reports/cash-ranking");
     if (type === "query.sales") return get("/sales", b.query as Body);
     if (type === "query.sale") return get("/sales/" + b.id);
     if (type === "query.reversals") return get(`/sales/${b.id}/reversals`);

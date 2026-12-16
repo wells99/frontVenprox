@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Client } from "../services/client";
 import { syncManually } from "../services/manual-sync";
+import { syncCycleMessage } from '../services/settings-state';
 export function ManualSync({
   client,
   onFinished,
@@ -30,9 +31,7 @@ export function ManualSync({
               if (!control.signal.aborted) {
                 onFinished();
                 setMessage(
-                  status.pending
-                    ? "Ciclo concluído. Ainda há operações pendentes; envie novamente."
-                    : "Envio concluído. Catálogo atualizado.",
+                  syncCycleMessage(status),
                 );
               }
             })

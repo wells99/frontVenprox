@@ -2,23 +2,35 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DemoDialog } from "../features/sales/DemoDialog";
 import { formatTime } from "../services/models";
 import { fieldLimit, formatPhone } from "../services/input-limits";
+// Both alternatives reserve their wrapped height, even while the status is empty.
+export function QueryStatus({loading, stale=false, loadingText="Atualizando dados…", staleText="Mostrando a última consulta. Tente atualizar novamente."}: {loading:boolean; stale?:boolean; loadingText?:string; staleText?:string}) {
+  return <div className="query-status-slot">
+    <span className="query-status-size" aria-hidden="true" data-text={loadingText}/>
+    <span className="query-status-size" aria-hidden="true" data-text={staleText}/>
+    <p className={'query-status'+(stale?' is-stale':'')} role="status" aria-live="polite">{loading?loadingText:stale?staleText:''}</p>
+  </div>;
+}
 export function Load({
   loading,
   error,
   reload,
+  loadingText="Carregando dados…",
+  stale=false,
+  staleText="",
 }: {
   loading: boolean;
   error?: string;
   reload: () => void;
+  loadingText?: string;
+  stale?: boolean;
+  staleText?: string;
 }) {
-  return loading ? (
-    <p role="status">Carregando dados…</p>
-  ) : error ? (
+  return <><QueryStatus loading={loading} stale={stale} loadingText={loadingText} staleText={staleText}/>{!loading && error ? (
     <div role="alert" className="real-error">
       <p>{error}</p>
       <button onClick={reload}>Tentar novamente</button>
     </div>
-  ) : null;
+  ) : null}</>;
 }
 export function Coverage({ scope, as_of }: { scope?: string; as_of?: string }) {
   return (

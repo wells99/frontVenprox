@@ -134,6 +134,15 @@ export type Session = {
   version: number;
   expected_by_method: Totals;
   pending_sync: boolean;
+  gross_sales_cents?: number;
+  sale_count?: number;
+  closed_at?: string | null;
+};
+export type CashMovement = {
+  id:string; session_id:string; device_id:string; operator_id:string; operation_id:string;
+  origin_id:string; component_id:string;
+  kind:'opening'|'supply'|'withdrawal'|'sale'|'refund'|'credit_receipt'|'credit_reversal';
+  method:Method; amount_cents:number; reason:string; occurred_at:string;
 };
 export type Page<T> = {
   items: T[];
@@ -169,6 +178,11 @@ export type Proposal = {
   base: unknown;
   proposal: Record<string, unknown>;
 };
+export type SettingsRequest = {
+  intention_id: string; base_version: number; requested_policy: "permissive" | "require_stock" | null;
+  state: "awaiting_send" | "awaiting_confirmation" | "confirmed" | "rejected" | "conflict" | "unknown";
+  delivery_state: string; device_seq: string | null; code: string | null; resolution_id: string | null;
+};
 export type Settings = {
   store: {
     id: string;
@@ -178,6 +192,7 @@ export type Settings = {
     images_enabled: false;
   };
   terminal?: { version: number; automatic_printing: false; session_hours?:number };
+  requests?: { items: SettingsRequest[]; has_more: boolean };
 };
 export type Report = {
   bucket_coverage: "complete" | "limit_exceeded";

@@ -69,7 +69,12 @@ test('revisão explícita não anuncia confirmação com réplica ainda pendente
 test('D37 salvamento local não inicia revisão administrativa por origem da sessão',async()=>{
   for(const change of [{permissions:['catalog.write']},{authorization_origin:'offline'},{expires_at:'2000-01-01'}]){
     const {client,state}=fixture();client.context={...context,...change};
-    // Authorization remains the service's responsibility; this fixture only checks orchestration.
+    if (change.expires_at) {
+      await assert.rejects(saveProduct(client,{input},'new'),error=>error.code==='AUTHENTICATION_REQUIRED');
+      assert.deepEqual(state.calls,[]);
+      continue;
+    }
+    // Permission checks remain the service's responsibility; expiry also gates the client.
     assert.equal(await saveProduct(client,{input},'new'),'Produto salvo neste terminal.');assert.deepEqual(state.calls,['save']);
   }
 });
@@ -100,8 +105,17 @@ test('edições de cliente e categoria preservam versão e salvam somente localm
 
 test('política de estoque mantém versão e escopo local sem confirmação síncrona',async()=>{
   const {client,state}=fixture();const change={stock_policy:'require_stock',strict_scope:'local_terminal',expected_version:1};
-  assert.equal(await saveCatalogChange(client,'settings',{input:change},'settings'),'Configuração salva neste terminal.');
+  assert.equal(await saveCatalogChange(client,'settings',{input:change},'settings'),'Solicitação de configuração registrada neste terminal. Ela ainda precisa de envio e confirmação; a política vigente foi mantida. Acompanhe em Envios e suporte.');
   assert.deepEqual(state.saved[0].input,change);assert.deepEqual(state.calls,['save']);assert.equal(state.remote.size,0);
+});
+
+test('política web só anuncia aplicação quando o retorno contém a configuração efetiva',async()=>{
+  const calls=[];
+  const client=new Client({storage:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}},fetcher:async(url,options)=>{
+    calls.push({url,options});return new Response(JSON.stringify({data:{id:'store',version:2,stock_policy:'require_stock',strict_scope:'local_terminal',images_enabled:false},meta:{request_id:'web-settings'}}));
+  }});client.context=context;
+  const message=await saveCatalogChange(client,'settings',{input:{expected_version:1,stock_policy:'require_stock',strict_scope:'local_terminal'}},'settings');
+  assert.match(message,/Política de estoque aplicada na loja/);assert.equal(calls.length,1);assert.equal(calls[0].url,'/api/v1/settings');assert.equal(calls[0].options.method,'PATCH');
 });
 
 test('categoria local salva offline com intenção estável após resposta perdida',async()=>{

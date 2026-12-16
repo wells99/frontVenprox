@@ -107,3 +107,24 @@ A abertura do código novo migra o SQLite, criando backup antes da alteração. 
 A falha após build bem-sucedido foi reproduzida com MySQL no schema 17 e código exigindo 19. A correção preserva `render.yaml`, o Build Command e o Start Command anteriores. A API agora confere a identidade da loja e, no perfil SQL único da homologação, usa o migrador existente para aplicar pendências, com exclusão mútua, cópia anterior e checkpoints retomáveis; em seguida valida o schema e abre HTTP. Nenhuma instalação, usuário ou chave é recriada. Com SQL restrito ou `MYSQL_AUTO_MIGRATE=false`, o boot conserva a validação sem executar DDL. Os logs informam `database_prepare`, `database_ready` e códigos seguros de persistência.
 
 `backVenprox/tests/render-upgrade.test.ts` inicia o processo real da API compilada em produção contra MySQL descartável 17, reproduz a recusa com migração desativada, verifica atualização automática para 19, preservação de clientes/caixa/usuários/política offline, login do usuário existente, SPA, health e consulta do Fiado. Também verifica identidade divergente recusada antes de alteração, reinício sem reaplicar migração e backup 19 sem tabela temporária de upgrade. `VENPROX_RENDER_PACKAGE_DIRECTORY` aponta o teste para um ZIP extraído/compilado. O banco remoto real foi consultado somente para diagnóstico; a migração real ocorrerá no próximo deploy do pacote corrigido.
+
+
+## Vendas, estoque e hierarquia do caixa — 15/12/2026
+
+- `npm test`: inclui recusa definitiva de saldo que libera a tentativa antiga e resposta incerta que conserva o mesmo ID/corpo.
+- `node tests/sales-stock-ux.mjs`: interface conectada com bridge isolada; Adicionar/avulso, teclado, busca e ajuste de estoque, recusa seguida de troca de produto e larguras de 375 a 1920 px. `VENPROX_UX_EVIDENCE` escolhe a pasta das capturas.
+- `node tests/cash-layout-ui.mjs`: valida também o destaque azul das vendas brutas da sessão do caixa aberto e a linha de dinheiro físico com tamanho comum; `VENPROX_PART4_EVIDENCE` escolhe a pasta de evidências.
+- Em `backVenprox`, `node scripts/test-sales-stock-ux.mjs` usa Electron, preload, IPC, serviço local e SQLite reais, com HTTP de autenticação e dados descartáveis. Requer builds dos dois projetos. `VENPROX_PACKAGE_DIRECTORY` aponta para o pacote Windows e `VENPROX_NATIVE_EVIDENCE` para a saída. Não usa dados da instalação de trabalho.
+
+O resumo agora retorna `today_sales` junto dos totais da sessão: vendas do terminal atual entre as duas meias-noites do dia atual no fuso da sessão, inclusive outras sessões desse dia. Soma o valor final das vendas, antes de restituições e sem recebimentos de fiado; os descontos da venda já estão aplicados. O destaque de vendas brutas e os demais totais do caixa usam a sessão inteira, inclusive quando ela foi aberta em dias anteriores. O campo diário permanece na API como informação separada. Não há migração de banco.
+
+Revisão após instalação: o destaque usa `gross_sales_cents` da sessão, inclusive após meia-noite; `today_sales` continua disponível na API sem determinar esse valor. `QueryStatus` reserva espaço para mensagens neutras de consulta, com avisos somente para consulta falha/desatualizada. O carregador compartilhado mantém sua altura; `useData` conserva a tabela na atualização da mesma consulta, inclusive em falha, sem reaproveitar resultados de filtros diferentes por padrão.
+
+
+## Histórico de caixas com bruto em destaque — 15/12/2026
+
+`cash-layout-ui.mjs` verifica coluna de bruto como valor principal, dinheiro secundário, abertura/fechamento, total no detalhe, paginação, compatibilidade com resposta sem bruto e ausência de mutações na web. `backVenprox/tests/cash-history.test.ts` verifica agregado por sessão, venda de 13 itens acima de R$ 10 mil, pagamentos mistos, sessão noturna, fiado separado, restituições, ajustes, escopo e cálculo agrupado para a página. `test-sales-stock-ux.mjs` valida também fechamento e histórico/detalhe com Electron/SQLite reais de QA.
+
+## Relatórios: período inicial do dia atual — 15/12/2026
+
+Após `npm run build`, execute `node tests/reports-period-ui.mjs`. A jornada usa a interface conectada, uma bridge isolada e relógio controlado: ignora o período legado de 11–12/12, inicia ambas as datas no dia local, confere a consulta em UTC correspondente, permite intervalo manual inclusivo e rejeita datas invertidas sem chamada. Confere retorno de outra seção, recarga e entrada após meia-noite; seleção/paginação antigas do gráfico não restringem a consulta nova. `VENPROX_REPORT_EVIDENCE` escolhe a pasta da captura e do resultado JSON. Não acessa banco operacional.
