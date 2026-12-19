@@ -30,7 +30,7 @@ export function ConnectedBillsArea({client,active,route}:{client:Client;active:b
   return <>
     {active&&notice&&<p className="sale-feedback" role="status">{notice}</p>}
     {active&&data.loading&&!data.data&&<p role="status">Carregando agenda…</p>}
-    {active&&data.error&&<div className="real-error" role="alert"><p>{data.error}</p><button onClick={data.reload}>Tentar novamente</button></div>}
+    {active&&data.error&&<div className="real-error" role="alert"><p>{data.error}</p><button disabled={data.refreshDisabled} onClick={data.refresh}>Tentar novamente</button></div>}
     <BillsPage active={active} route={route} state={state} now={now} reveal={reveal} blocked={action!==null||editor!==null} demo={false} onEdit={manage?edit:undefined} onAction={(kind,occurrence)=>{if(!manage)return;returnFocus.current=document.activeElement as HTMLElement;setNotice('');setAction({kind,occurrence})}} />
     {active&&editor&&<ReminderEditor simulation={false} state={state} occurrence={editor.occurrence} rule={state.rules.find((item)=>item.id===editor.occurrence?.ruleId)} mode={editor.mode} onClose={close} onSave={save} />}
     {active&&action&&actionRule&&<ReminderActionDialog simulation={false} kind={action.kind} occurrence={action.occurrence} rule={actionRule} onClose={close} onConfirm={confirm} />}

@@ -25,6 +25,11 @@ test('zero na fila e last_code vazio não ocultam conflito da sequência 19',()=
   assert.match(state.conflictExplanation(conflict.code,conflict.event_type),/avançou de versão/);
 });
 
+test('tentativa local de venda conta como impedimento mesmo com fila e conflitos remotos zerados',()=>{
+ const local=[{body:{intention_id:'sale-pending'}}];assert.equal(state.knownImpediments(status,[],[],local),1);assert.match(state.syncSummary(status,[],[],local),/tentativa local sem confirmação/);assert.doesNotMatch(state.syncSummary(status,[],[],local),/Nenhum impedimento/);assert.match(state.syncCycleMessage(status,1),/Conferir resultado/);
+ const conflict={operation_id:'sale-pending',code:'QA'};assert.equal(state.knownImpediments({...status,conflicts:1},[conflict],[],local),1);
+});
+
 test('recebimento de transporte sem desfecho continua aguardando confirmação',()=>{
   assert.match(state.syncSummary(status,[],[request]),/sem desfecho/);
   assert.doesNotMatch(state.syncCycleMessage(status),/Catálogo atualizado|configuração aplicada/i);

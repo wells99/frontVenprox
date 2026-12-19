@@ -1,3 +1,5 @@
+import {useNotice} from './useFeedback';
+import {ProductPhoto} from './ProductPhoto';
 import { CatalogPanel } from "./CatalogPanel";
 import { ManualSync } from "./ManualSync";
 import { ReceiptPanel } from "./ReceiptPanel";
@@ -7,7 +9,7 @@ import { RecoveryPanel } from "./RecoveryPanel";
 import { useData, useDebouncedValue } from "./useData";
 import { periodForDays } from "../services/period";
 import { syncManually } from "../services/manual-sync";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { ServiceError } from "../services/client";
 import type { Reversal } from "../services/models";
 import { SettingsPanel } from "./SettingsPanel";
@@ -253,7 +255,7 @@ export function SalesView({
             </tbody>
           </table>
           <h3>Pagamentos informados manualmente</h3>
-          <div className="detail-payment-cards">{detail.sale.payments?.map((p) => (
+          {detail.sale.credit_sale&&<p className="real-notice">Venda fiado: valor lançado na dívida do cliente, sem entrada no caixa. O recebimento será registrado na data do pagamento.</p>}<div className="detail-payment-cards">{detail.sale.payments?.map((p) => (
             <p key={p.id}>
               {methodNames[p.method]}: {money(p.applied_cents)} · entregue{" "}
               {money(p.tendered_cents)} · troco {money(p.change_cents)}
@@ -298,7 +300,7 @@ export function SalesView({
               </a>
             </div>
           ) : detail.sale.credit_entry_id && detail.sale.customer_id ? (
-            <a className="sales-secondary" href={'#/clientes/'+detail.sale.customer_id+'/fiado'}>Reverter pelo fiado do cliente</a>
+            <a className="sales-secondary" href={'#/clientes/'+detail.sale.customer_id+'/fiado'}>{detail.sale.credit_sale?'Consultar fiado do cliente':'Reverter pelo fiado do cliente'}</a>
           ) : (
             client.local &&
             client.context?.permissions.includes("sales.reverse") && (
@@ -361,6 +363,7 @@ export function SalesView({
       )}
       {confirmed && completedSale && (
         <SaleSuccessDialog
+          client={client}
           sale={completedSale}
           onClose={() => window.location.replace("#/vendas")}
           onNewSale={() => window.location.replace("#/vendas/nova")}
@@ -401,7 +404,7 @@ export function StockView({ client }: { client: Client }) {
     <section className="real-page operational-stock">
       <header className="real-heading">
         <h1>Estoque</h1>
-        <button onClick={data.reload}>Atualizar</button>
+        <button disabled={data.refreshDisabled} onClick={data.refresh}>Atualizar</button>
       </header>
       <div className="real-actions operational-tabs">
         <button aria-pressed={tab === "balances"}
@@ -442,7 +445,7 @@ export function StockView({ client }: { client: Client }) {
             <tbody>
               {data.data.items.map((r) => (
                 <tr key={String(r.id ?? r.product_id)}>
-                  <td>{String(r.name ?? r.product_id)}</td>
+                  <td><span className="product-with-photo"><ProductPhoto client={client} id={String(r.product_id)} name={String(r.name??r.product_id)}/>{String(r.name ?? r.product_id)}</span></td>
                   <td>{Number(r.quantity_milli ?? r.delta_milli) / 1000}</td>
                   <td>
                     {tab === "balances"
@@ -488,11 +491,11 @@ export function StockView({ client }: { client: Client }) {
               ],
             },
             { key: "quantity", label: "Quantidade inteira" },
-            {
+            ...(client.context?.permissions.includes('costs.read')?[{
               key: "cost",
               label: "Custo unitário da entrada (R$), se conhecido",
               optional: true,
-            },
+            }]:[]),
             { key: "reason", label: "Motivo" },
           ]}
           onClose={() => setMove(undefined)}
@@ -621,9 +624,10 @@ export function ReportsView({ client }: { client: Client }) {
           </p>
           <div className="report-cards">
             {[
-              ["Vendas brutas", data.data.gross_sales_cents],
+              ["Recebimentos líquidos", data.data.net_receipts_cents??Object.keys(methodNames).reduce((total,key)=>{const method=key as keyof Totals;return total+data.data!.receipts_by_method[method]-data.data!.refunds_by_method[method]+(data.data!.other_receipts_by_method?.[method]??0);},0)],
+              ["Vendas pagas", data.data.gross_sales_cents],
               ["Estornos no período", data.data.refunds_cents],
-              ["Líquido do movimento", data.data.net_movement_cents],
+              ["Vendas pagas menos estornos", data.data.net_movement_cents],
               ["Ticket médio das vendas", data.data.average_ticket_cents],
               [
                 "Movimento da gaveta (dinheiro)",
@@ -637,7 +641,7 @@ export function ReportsView({ client }: { client: Client }) {
             ))}
           </div>
           <p>
-            {data.data.sale_count} vendas. Venda pela data do commit; estorno
+            {data.data.sale_count} vendas pagas. Fiado sem pagamento fica fora dos totais recebidos. Cada parcela entra como recebimento de fiado na data em que foi paga. Venda paga pela data do commit; estorno
             pela própria data. O ticket usa o total bruto e a quantidade das
             mesmas vendas. A gaveta inclui abertura/suprimento/sangria e somente
             dinheiro.
@@ -646,7 +650,7 @@ export function ReportsView({ client }: { client: Client }) {
             <thead>
               <tr>
                 <th>Meio</th>
-                <th>Recebido em vendas</th>
+                <th>Recebido em vendas pagas</th><th>Fiado recebido (líquido)</th>
                 <th>Restituído</th>
               </tr>
             </thead>
@@ -658,7 +662,7 @@ export function ReportsView({ client }: { client: Client }) {
                     {money(
                       data.data!.receipts_by_method[method as keyof Totals],
                     )}
-                  </td>
+                  </td><td>{money(data.data!.other_receipts_by_method?.[method as keyof Totals]??0)}</td>
                   <td>
                     {money(
                       data.data!.refunds_by_method[method as keyof Totals],
@@ -714,6 +718,7 @@ export function SettingsView({client,route}:{client:Client;route:string}) {
   return route.includes('/envios') ? <SyncView client={client}/> : <SettingsPanel client={client}/>;
 }
 function SyncView({ client }: { client: Client }) {
+  useSyncExternalStore(client.subscribeIntentions,client.intentionSnapshot);
   const [review, setReview] = useState<
       (Conflict | Proposal) & {
         current_version?: number;
@@ -743,15 +748,18 @@ function SyncView({ client }: { client: Client }) {
       "sync",
       {keepPreviousData:true},
     ),
-    [message, setMessage] = useState(""),
+    [message, setMessage] = useNotice(),
     [confirming, setConfirming] = useState<string>(),
     [retrying, setRetrying] = useState<string>();
+  const [syncBusy,setSyncBusy]=useState(false);
   const d = data.data;
+  const visibleAttempts=new Set(client.local?client.visiblePending().map(item=>String(item.body.intention_id)):[]);
+  const localAttempts=client.local?client.pending().filter(item=>visibleAttempts.has(String(item.body.intention_id))||String(item.body.intention_id)===retrying):[];
   return (
     <section className="real-page">
       <header className="real-heading">
         <h1>Envios e suporte</h1>
-          <div className="real-actions"><a href="#/configuracoes">Voltar às configurações</a><button onClick={data.reload}>Atualizar</button></div>
+          <div className="real-actions"><a href="#/configuracoes">Voltar às configurações</a><button disabled={data.refreshDisabled||syncBusy} onClick={data.refresh}>Atualizar</button></div>
       </header>
         <p className="operational-section-description">Acompanhe os envios e consulte informações para suporte. As operações salvas neste terminal são preservadas.</p>
       <Load {...data} loading={data.loading && !data.data} />
@@ -760,17 +768,19 @@ function SyncView({ client }: { client: Client }) {
       {message && <p role="status">{message}</p>}
       {d?.local ? (
         <>
-          <h2>Tentativas locais sem resposta</h2>
+          <h2>Tentativas locais sem confirmação</h2>
           <p>Estas operações mantêm o mesmo identificador ao retomar; confira o resultado antes de repetir o cadastro.</p>
-          {!client.visiblePending().length && <p>Nenhuma tentativa local precisa de conferência.</p>}
-          {client.visiblePending().map((item) => (
+          {!localAttempts.length && <p>Nenhuma tentativa local precisa de conferência.</p>}
+          {localAttempts.map((item) => (
             <article className="real-notice" key={String(item.body.intention_id)}>
-              <p>{item.type} · {String(item.body.intention_id)}</p>
+              <p>{item.type==='sales.complete'?'Venda paga aguardando conferência':item.type==='sales.completeCredit'?'Venda fiado aguardando conferência':item.type==='cash.open'?'Abertura de caixa aguardando conferência':'Operação local aguardando conferência'}</p>
+              <details><summary>Identificador para suporte</summary><code>{String(item.body.intention_id)}</code></details>
+              {item.type.startsWith('sales.complete')&&<p>A confirmação dessa venda precisa ser conferida antes de iniciar outra tentativa. O estado dos envios não comprova a conclusão dela.</p>}
               <button disabled={Boolean(retrying)} onClick={() => {
                 const id=String(item.body.intention_id);setRetrying(id);
                 void client.retry(item).then(()=>{setMessage("Resultado recuperado.");data.reload();})
                   .catch((error:unknown)=>setMessage(error instanceof Error?error.message:"Não foi possível conferir o resultado."))
-                  .finally(()=>setRetrying(undefined));
+                  .finally(()=>{setRetrying(undefined);data.reload();});
               }}>{retrying===item.body.intention_id?"Conferindo…":"Conferir resultado"}</button>
             </article>
           ))}
@@ -785,7 +795,7 @@ function SyncView({ client }: { client: Client }) {
             </div>
             <div>
               <dt>Impedimentos</dt>
-              <dd>{knownImpediments(d.status,d.conflicts,d.settings.requests?.items)}</dd>
+              <dd>{knownImpediments(d.status,d.conflicts,d.settings.requests?.items,localAttempts)}</dd>
             </div>
             <div>
               <dt>Último contato</dt>
@@ -810,8 +820,8 @@ function SyncView({ client }: { client: Client }) {
               : "desativado na configuração desta instalação"}
             .
           </p>
-          <ManualSync client={client} onFinished={data.reload} />
-          <p role="status">{syncSummary(d.status,d.conflicts,d.settings.requests?.items)}</p>
+          <ManualSync client={client} onFinished={data.reload} disabled={data.refreshDisabled} onBusyChange={setSyncBusy}/>
+          <p role="status">{syncSummary(d.status,d.conflicts,d.settings.requests?.items,localAttempts)}</p>
           <p>Envios recebidos contam recibos de transporte. Uma proposta de configuração pode continuar aguardando confirmação ou em conflito mesmo com zero operações aguardando envio.</p>
           <section className="settings-card"><h2>Configurações de estoque</h2><StockPolicyStatus settings={d.settings} local actions={request=><SettingsRequestActions client={client} settings={d.settings} request={request} onChanged={data.reload}/>}/><a href="#/configuracoes/estoque">Ver nas configurações</a></section>
           <p>
@@ -819,7 +829,7 @@ function SyncView({ client }: { client: Client }) {
             preservados.
           </p>
           <h2>Operações impedidas</h2>
-          {!d.conflicts.length && <p>{knownImpediments(d.status,d.conflicts,d.settings.requests?.items)?'Há impedimento informado no resumo; os detalhes podem estar nas solicitações de configuração acima.':'Nenhum impedimento listado nesta consulta.'}</p>}
+          {!d.conflicts.length && <p>{knownImpediments(d.status,d.conflicts,d.settings.requests?.items,localAttempts)?'Confira as tentativas locais e as solicitações de configuração acima para resolver os impedimentos informados.':'Nenhum impedimento listado nesta consulta.'}</p>}
           {d.conflicts.map((c) => (
             <article className="real-notice" key={c.operation_id}>
               <p>

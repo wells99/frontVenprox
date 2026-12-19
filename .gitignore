@@ -26,3 +26,4 @@ dist-ssr
 # Configuração privada e evidências locais
 .env*
 artifacts/
+*.exe

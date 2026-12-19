@@ -1,7 +1,10 @@
+import {DemoDialog} from '../features/sales/DemoDialog';
+import {ProductPhoto} from './ProductPhoto';
 import { useData, useDebouncedValue } from "./useData";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { Client } from "../services/client";
-import { ServiceError } from "../services/client";
+import { ServiceError, saleNeedsReview } from "../services/client";
+import { settingsActivity, subscribeSettingsActivity } from '../services/settings-activity';
 import type {
   Product,
   Customer,
@@ -33,6 +36,11 @@ const methods = {
   Débito: "debit",
   Pix: "pix",
 } as const;
+const completionPending=(client:Client)=>client.pending().find(p=>p.type==='sales.complete'||p.type==='sales.completeCredit');
+async function checkoutContext(client:Client){
+  const [current,settings]=await Promise.all([client.call<{session:Session|null}>('cash.getCurrent'),client.call<Settings>('settings.get')]);
+  return {session:current.session,settings};
+}
 export function Checkout({
   client,
   route,
@@ -42,6 +50,7 @@ export function Checkout({
   route: string;
   onDone: (id: string) => void;
 }) {
+  const [creditPreview,setCreditPreview]=useState<{name:string;balance:number;version:number;draft:Draft;sessionId:string;settingsVersion:number}>(),creditLock=useRef(false);
   const [query, setQuery] = useState(""),
     [customerQuery, setCustomerQuery] = useState("");
   const customerSearch = useRef<HTMLDetailsElement>(null);
@@ -69,19 +78,17 @@ export function Checkout({
     customerTerm,
     { enabled: customerQuery.trim().length >= 3 && customerTerm === customerQuery.trim() },
   );
-  const data = useData(async () => {
-      const [current, settings] = await Promise.all([
-        client.call<{ session: Session | null }>("cash.getCurrent"),
-        client.call<Settings>("settings.get"),
-      ]);
-      return { session: current.session, settings };
-    }, "checkout:context"),
+  const data = useData(()=>checkoutContext(client), "checkout:context",{keepPreviousData:true}),
     [selected, setSelected] = useState(0),
     [quantity, setQuantity] = useState("1"),
     [manual, setManual] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [payment, setPayment] = useState(route.endsWith("/pagamento"));
+  const reviewedContext=useRef<Awaited<ReturnType<typeof checkoutContext>>|undefined>(undefined);
+  const activity=useSyncExternalStore(listener=>subscribeSettingsActivity(client,listener),()=>settingsActivity(client));
+  const refreshPolicy=useEffectEvent(()=>data.reload());
+  useEffect(()=>{if(activity?.state==='done')refreshPolicy()},[activity]);
   const [cached] = useState(() =>
     client.remember<{
       id: string;
@@ -196,10 +203,10 @@ export function Checkout({
   }
   const completedForEffect = useEffectEvent(onDone);
   useEffect(() => {
-    if (!data.loading && !data.data?.session && route === "/vendas/nova") {
+    if (!data.loading && !data.error && data.data?.session === null && route === "/vendas/nova") {
       window.location.hash = "/caixa/abertura?retorno=venda";
     }
-  }, [data.loading, data.data?.session, route]);
+  }, [data.loading, data.error, data.data?.session, route]);
   useEffect(() => {
     search.current?.focus();
     if (!cached?.id) {
@@ -252,8 +259,8 @@ export function Checkout({
     if (
       !initialized.current ||
       !lines.length ||
-      payment ||
-      client.pending().some((p) => p.type === "sales.complete")
+      payment || creditPreview || busy ||
+      Boolean(completionPending(client))
     )
       return;
     const timer = setTimeout(() => {
@@ -262,10 +269,11 @@ export function Checkout({
       );
     }, 450);
     return () => clearTimeout(timer);
-  }, [lines, customer, note, discount, client, payment]);
+  }, [lines, customer, note, discount, client, payment,creditPreview,busy]);
   async function pay() {
     if (busy || !lines.length || data.loading) return;
-    const pending = client.pending().find((p) => p.type === "sales.complete");
+    if(data.error||!data.data){setError(data.error??'Aguarde a consulta do caixa.');return;}
+    const pending = completionPending(client);
     if (pending) {
       setBusy(true);
       try {
@@ -279,7 +287,7 @@ export function Checkout({
         // Older releases persisted even a rolled-back stock rejection. Once
         // that rejection is confirmed, save the visible items and review their
         // payment instead of making the operator repeat the stale attempt.
-        if (!(error instanceof ServiceError && error.code === "INSUFFICIENT_LOCAL_STOCK" && !error.retryable)) {
+        if (!saleNeedsReview(error)) {
           setError(
             error instanceof Error
               ? error.message
@@ -287,6 +295,7 @@ export function Checkout({
           );
           return;
         }
+        if(error instanceof ServiceError&&error.code==='SALE_POLICY_CHANGED'){setError(error.message);reviewedContext.current=undefined;data.reload();return;}
       } finally {
         setBusy(false);
       }
@@ -298,6 +307,10 @@ export function Checkout({
     setBusy(true);
     setError("");
     try {
+      const current=await checkoutContext(client);
+      if(!current.session){window.location.hash='/caixa/abertura?retorno=venda';return;}
+      reviewedContext.current=current;
+      if(current.settings.store.version!==data.data?.settings.store.version)data.reload();
       await save();
       setPayment(true);
       window.location.hash = "/vendas/nova/pagamento";
@@ -370,10 +383,28 @@ export function Checkout({
     setError("");
     search.current?.focus();
   }
+  async function prepareCredit(){
+    if(creditLock.current||busy)return;
+    if(!customer){setError('Selecione um cliente para vender fiado.');customerSearch.current?.setAttribute('open','');return;}
+    if(data.loading||data.error||!data.data){setError(data.error??'Aguarde a consulta do caixa.');return;}
+    if(!data.data.session){window.location.hash='/caixa/abertura?retorno=venda';return;}
+    creditLock.current=true;setBusy(true);setError('');
+    try{
+      const pending=completionPending(client);if(pending){const result=await client.retry<{completion:{sale:Sale}}>(pending);client.forget('draft-ui');onDone(result.completion.sale.id);return;}
+      const current=await checkoutContext(client);if(!current.session){window.location.hash='/caixa/abertura?retorno=venda';return;}
+      const latest=await save(),history=await client.call<{customer:{name:string};balance_cents:number;version:number}>('credit.history',{customer_id:customer,query:{limit:1}});
+      setCreditPreview({name:history.customer.name,balance:history.balance_cents,version:history.version,draft:latest,sessionId:current.session.id,settingsVersion:current.settings.store.version});
+    }catch(e){setError(e instanceof Error?e.message:'Não foi possível conferir o fiado.');if(e instanceof ServiceError&&e.code==='SALE_POLICY_CHANGED')data.reload();}finally{creditLock.current=false;setBusy(false);}
+  }
+  async function confirmCredit(){
+    if(creditLock.current||!creditPreview||!data.data?.session)return;
+    creditLock.current=true;setBusy(true);setError('');
+    try{const latest=await save();if(latest.totals.total_cents!==creditPreview.draft.totals.total_cents)throw new ServiceError('SALE_PRICE_CHANGED');const result=await client.mutate<{completion:{sale:Sale}}>('sales.completeCredit',{input:{sale_id:saleId.current,session_id:creditPreview.sessionId,expected_draft_version:latest.version,expected_settings_version:creditPreview.settingsVersion,expected_credit_version:creditPreview.version}},'sale-complete');client.forget('draft-ui');onDone(result.completion.sale.id);}
+    catch(e){setError(e instanceof Error?e.message:'Não foi possível confirmar a venda fiado.');setCreditPreview(undefined);if(e instanceof ServiceError&&e.code==='SALE_POLICY_CHANGED')data.reload();}
+    finally{creditLock.current=false;setBusy(false);}
+  }
   async function complete(payments: DemoPayment[]) {
-    const pendingOriginal = client
-      .pending()
-      .find((p) => p.type === "sales.complete");
+    const pendingOriginal = completionPending(client);
     if (pendingOriginal) {
       const recovered = await client.retry<{ completion: { sale: Sale } }>(
         pendingOriginal,
@@ -383,15 +414,16 @@ export function Checkout({
       return;
     }
     const latest = await save(),
-      session = data.data?.session;
+      context=reviewedContext.current??data.data,
+      session = context?.session;
     if (!session) throw new ServiceError("CASH_SESSION_REQUIRED");
-    const old = client.pending().find((p) => p.type === "sales.complete"),
+    const old = completionPending(client),
       body = old?.body ?? {
         input: {
           sale_id: saleId.current,
           session_id: session.id,
           expected_draft_version: latest.version,
-          expected_settings_version: data.data!.settings.store.version,
+          expected_settings_version: context!.settings.store.version,
           payments: payments.map((p) => ({
             id: crypto.randomUUID(),
             method: methods[p.method],
@@ -412,7 +444,10 @@ export function Checkout({
       client.forget("draft-ui");
       onDone(result.completion.sale.id);
     } catch (e) {
-      const pending = client.pending().find((p) => p.type === "sales.complete");
+      if(e instanceof ServiceError&&e.code==='SALE_POLICY_CHANGED'&&!e.retryable){
+        reviewedContext.current=undefined;setPayment(false);setError(e.message);data.reload();window.location.hash='/vendas/nova';
+      }
+      const pending = completionPending(client);
       if (pending) {
         try {
           const checked = await client.call<{
@@ -543,7 +578,7 @@ export function Checkout({
               onKeyDown={event=>{if(event.key==="Enter"){event.preventDefault();add(p)}else if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();const next=Math.max(0,Math.min(found.length-1,i+(event.key==="ArrowDown"?1:-1)));setSelected(next);(event.currentTarget.parentElement?.querySelectorAll("button")[next] as HTMLButtonElement)?.focus()}}}
             >
               <span>
-                <strong>{p.name}</strong>
+                <span className="product-with-photo"><ProductPhoto client={client} id={p.id} name={p.name}/><strong>{p.name}</strong></span>
                 <small>{p.internal_code}</small>
               </span>
               <b>{formatMoney(p.price_cents)}</b>
@@ -569,7 +604,7 @@ export function Checkout({
             {lines.map((l) => (
               <tr key={l.id}>
                 <td>
-                  {l.description}
+                  <span className="product-with-photo">{l.product_id&&<ProductPhoto client={client} id={l.product_id} name={l.description}/>}{l.description}</span>
                   {!l.product_id && <small>Avulso</small>}
                 </td>
                 <td>
@@ -687,15 +722,17 @@ export function Checkout({
         </div>
         <button
           className="sales-primary checkout-conclude"
-          disabled={busy || !lines.length}
+          disabled={busy || !lines.length || data.loading}
           onClick={() => void pay()}
         >
           Conferir pagamento <kbd>F2</kbd>
         </button>
+        {client.context?.permissions.includes('credit.charge')&&<button className="sales-secondary checkout-conclude" disabled={busy||!lines.length||data.loading||Boolean(data.error)} onClick={()=>void prepareCredit()}>Vender fiado</button>}
         <p className="real-coverage">
           Confira os itens e os valores antes de concluir.
         </p>
       </aside>
+      {creditPreview&&<DemoDialog title="Confirmar venda fiado" eyebrow="Pagamento posterior" locked={busy} onClose={()=>setCreditPreview(undefined)}><div className="sale-dialog-body"><p>Cliente: <strong>{creditPreview.name}</strong></p><p>Venda: <strong>{formatMoney(creditPreview.draft.totals.total_cents)}</strong></p><p>Dívida após a venda: <strong>{formatMoney(creditPreview.balance+creditPreview.draft.totals.total_cents)}</strong></p><p>Os produtos sairão do estoque. Nenhum valor entrará no caixa agora; registre o recebimento na data em que o cliente pagar.</p></div><footer><button className="sales-secondary" disabled={busy} onClick={()=>setCreditPreview(undefined)}>Voltar à venda</button><button className="sales-primary" disabled={busy} onClick={()=>void confirmCredit()}>Confirmar venda fiado</button></footer></DemoDialog>}
       {manual && (
         <FormDialog
           title="Adicionar item avulso"

@@ -3,7 +3,7 @@ import type {CashMovement,Method} from './models';
 export const cashMethods=['cash','pix','debit','credit'] as const;
 export const cashMethodNames={cash:'Dinheiro',pix:'Pix',debit:'Débito',credit:'Crédito'} as const;
 export const cashMovementNames:Record<CashMovement['kind'],string>={opening:'Abertura',supply:'Suprimento',withdrawal:'Sangria',sale:'Venda',refund:'Restituição',credit_receipt:'Recebimento de fiado',credit_reversal:'Reversão de recebimento de fiado'};
-export const cashChanges=new Set(['cash.open','cash.registerSupply','cash.registerWithdrawal','cash.close','sales.complete','sales.reverse','credit.record']);
+export const cashChanges=new Set(['cash.terminate','cash.authorizeMovement','cash.open','cash.registerSupply','cash.registerWithdrawal','cash.close','sales.complete','sales.completeCredit','sales.reverse','credit.record']);
 export function cashMovementQuery(sessionId:string,options:{expanded:boolean;after?:string;kind?:string;method?:string;origin?:string}){
   return {id:sessionId,query:{order:'recent',limit:options.expanded?25:5,
     ...(options.expanded&&options.after?{after:options.after}:{}),

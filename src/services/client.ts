@@ -22,7 +22,28 @@ export class ServiceError extends Error {
     this.retryable = retryable;
   }
 }
+export const saleNeedsReview = (error:unknown) => error instanceof ServiceError && !error.retryable && ['INSUFFICIENT_LOCAL_STOCK','SALE_POLICY_CHANGED','PRODUCT_REQUIRED'].includes(error.code);
 const messages: Record<string, string> = {
+  SALE_POLICY_CHANGED:'A venda não foi concluída porque a política de estoque mudou. Seus itens foram mantidos; confira a regra atual e o pagamento novamente.',
+  PRODUCT_REQUIRED:'A política atual exige produtos cadastrados. Volte à venda, remova ou substitua os itens avulsos e confira o pagamento novamente.',
+  CASH_OPENING_CANCELLED:'A tentativa anterior foi cancelada sem abrir caixa. Informe o valor para uma nova abertura.',
+  INVALID_OPENING_AMOUNT:'Informe um valor inicial válido, igual ou maior que zero.',
+  INVALID_BUSINESS_DATE:'A data da tentativa de abertura não é mais a atual. Confira a tentativa anterior e inicie uma nova abertura.',
+  CASH_RESULT_NOT_FOUND:'Nenhum resultado confirmado foi encontrado. Repita a solicitação com o gerente e os mesmos valores.',
+  CASH_MANAGER_AUTHORIZATION_EXPIRED:'O gerente precisa renovar a própria autorização online. Seu usuário continua conectado.',
+  IMPORT_CONFIRMATION_MISMATCH:'O lote não corresponde à simulação confirmada. Simule novamente.',
+  IMPORT_FROZEN:'Este lote já foi simulado. Use Retomar lote salvo ou inicie outro lote.',
+  IMPORT_EXPLICIT_CONFIRMATION_REQUIRED:'Revise as alterações e confirme o lote antes de aplicar.',
+  CASH_AUTHORIZATION_INVALID:'A autorização não corresponde a esta operação ou venceu. Solicite outra autorização.',
+  GOOGLE_NOT_CONFIGURED: 'A conexão Google precisa ser habilitada nesta versão pelo suporte.',
+  GOOGLE_RECONNECT_REQUIRED: 'Conecte sua conta Google em Configurações → Envio e dados.',
+  GOOGLE_ACCESS_DENIED: 'A conexão Google foi cancelada ou não recebeu a permissão para fotos.',
+  GOOGLE_UNAVAILABLE: 'O Google não respondeu. As fotos locais foram preservadas para envio posterior.',
+  GOOGLE_DRIVE_UNAVAILABLE: 'Não foi possível acessar as fotos no Drive. Confira a conexão e o espaço disponível.',
+  IMAGE_TOO_LARGE: 'Escolha uma foto JPG, PNG ou WebP de até 10 MB.',
+  IMAGE_INVALID: 'Esta imagem é inválida ou muito grande. Escolha outra foto.',
+  PRINTER_NOT_AVAILABLE: 'Selecione uma impressora instalada neste computador.',
+  LAST_ADMIN_REQUIRED:'A loja precisa manter pelo menos um administrador ativo.',
   PASSWORD_CHANGE_REQUIRED: 'Troque a senha inicial antes de entrar na loja.',
   STORE_ACTIVATION_REQUIRED: 'Ative a loja na página web usando o código recebido.',
   INITIAL_PASSWORD_ALREADY_CHANGED: 'A senha inicial já foi trocada. Entre com a senha atual.',
@@ -292,7 +313,7 @@ export class Client {
       !response.meta?.request_id
     )
       throw new ServiceError("CONTRACT_INVALID");
-    if (type === "sales.complete") {
+    if (type === "sales.complete"||type === "sales.completeCredit") {
       const completion = response.data.completion as
         { sale?: { id?: unknown } } | undefined;
       if (typeof completion?.sale?.id !== "string")
@@ -364,12 +385,21 @@ export class Client {
     this.offlineExpiresAt = "";
     this.csrf = "";
     this.storage.removeItem("venprox.csrf");
+    this.onAuthenticationRequired?.();
   }
   pending() {
     return (
       this.remember<{ type: string; body: Body; key: string }[]>("intents") ??
       []
     );
+  }
+  async resolveCashOpening(item: {type:string;body:Body;key:string}) {
+    if(!this.local||item.type!=='cash.open'||this.inFlight.has(String(item.body.intention_id)))throw new ServiceError('INTENTION_PENDING');
+    const context=this.context;
+    const result=await this.call<{opening_status:'confirmed'|'cancelled';session?:{id:string;status:string}}>('cash.resolveOpening',{intention_id:item.body.intention_id,input:item.body.input,cancel_if_absent:true});
+    if(this.context!==context||!['confirmed','cancelled'].includes(result.opening_status)||result.opening_status==='confirmed'&&!result.session?.id)throw new ServiceError('CONTRACT_INVALID');
+    this.remember('intents',this.pending().filter(p=>p.body.intention_id!==item.body.intention_id));
+    return result;
   }
   async mutate<T = Body>(type: string, body: Body, key = type): Promise<T> {
     const sensitive = (value: unknown): boolean =>
@@ -445,11 +475,13 @@ export class Client {
       // Uncertain responses retain their original ID/body.
       if (
         error instanceof ServiceError &&
-        (item.type==='sales.complete'&&!error.retryable&&error.code==='INSUFFICIENT_LOCAL_STOCK'
+        (['sales.complete','sales.completeCredit'].includes(item.type)&&saleNeedsReview(error)
+          || item.type==='sales.completeCredit'&&!error.retryable&&['VERSION_CONFLICT','CREDIT_VERSION_CONFLICT','CREDIT_CUSTOMER_REQUIRED','INVALID_CREDIT_VALUE','SALE_PRICE_CHANGED','SALE_POLICY_CHANGED','CUSTOMER_UNAVAILABLE','CASH_SESSION_CLOSED','CASH_SESSION_REQUIRED','PERMISSION_DENIED'].includes(error.code)
+          || item.type==='cash.open'&&!error.retryable&&['PERMISSION_DENIED','INVALID_OPENING_AMOUNT','INVALID_BUSINESS_DATE','CASH_ALREADY_OPEN','INVALID_COMMAND','CASH_OPENING_CANCELLED'].includes(error.code)
           || item.type==='cash.close'&&error.code==='CLOSURE_STALE'
           || item.type==='settings.change'&&['SETTINGS_PROPOSAL_PENDING','VERSION_CONFLICT','INVALID_COMMAND','INVALID_STOCK_POLICY','STRICT_SCOPE_ACKNOWLEDGEMENT_REQUIRED'].includes(error.code)
           || item.type==='sync.submitResolution'&&item.key==='settings-resolution:'+item.body.operation_id&&['CATALOG_VERSION_CONFLICT','SYNC_RESOLUTION_VERSION_CONFLICT','SYNC_RESOLUTION_PATCH_REQUIRED','SYNC_RESOLUTION_ACTION_INVALID','INVALID_COMMAND'].includes(error.code)
-          || item.type==='sales.reverse'&&error.code==='CREDIT_PAYMENT_REVERSAL_REQUIRED' || catalog && rejected.includes(error.code) || item.type==='credit.record' && ['CREDIT_VERSION_CONFLICT','CREDIT_INSUFFICIENT_BALANCE','CREDIT_ALREADY_REVERSED','CREDIT_REASON_REQUIRED','INVALID_CREDIT_VALUE','INVALID_CREDIT_METHOD','INVALID_CREDIT_CASH','INVALID_CREDIT_REVERSAL','CASH_SESSION_REQUIRED','PERMISSION_DENIED','ENTITY_NOT_FOUND'].includes(error.code)) &&
+          || item.type==='sales.reverse'&&error.code==='CREDIT_PAYMENT_REVERSAL_REQUIRED' || catalog && rejected.includes(error.code) || item.type==='credit.record' && ['CREDIT_VERSION_CONFLICT','CREDIT_INSUFFICIENT_BALANCE','CREDIT_ALREADY_REVERSED','CREDIT_SALE_REVERSAL_REQUIRED','CREDIT_REASON_REQUIRED','INVALID_CREDIT_VALUE','INVALID_CREDIT_METHOD','INVALID_CREDIT_CASH','INVALID_CREDIT_REVERSAL','CASH_SESSION_REQUIRED','PERMISSION_DENIED','ENTITY_NOT_FOUND'].includes(error.code)) &&
         this.context
       )
         this.remember(
@@ -476,6 +508,7 @@ export class Client {
         method,
         body,
       });
+    if(type.startsWith('csv.'))return post('/product-import',{...b,type,request_id:crypto.randomUUID()});
     if (type === "auth.loginOnline") return post("/auth/login", b);
     if (type === 'auth.changeInitialPassword') return post('/auth/initial-password',b);
     if (type === 'setup.activateCode') return post('/setup/activate-code',b);

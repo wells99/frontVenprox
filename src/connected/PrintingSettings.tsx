@@ -1,0 +1,14 @@
+import {useEffect,useState} from 'react';
+import type {Client} from '../services/client';
+interface Preferences {enabled:boolean;printer:string;profile:'A4'|'80mm'|'58mm';available:boolean;printers:{name:string;displayName:string}[]}
+export function PrintingSettings({client}:{client:Client}){
+  const [settings,setSettings]=useState<Preferences>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+  useEffect(()=>{let active=true;if(client.local)void client.call<Preferences>('printing.getSettings').then(value=>{if(active)setSettings(value);}).catch((error:Error)=>{if(active)setNotice(error.message);});return()=>{active=false;};},[client]);
+  return <section className="settings-card"><h2>Comprovante não fiscal</h2><p>A impressão usa a venda já gravada. Falhas de impressão não desfazem a venda.</p>{client.local?settings?<form onSubmit={event=>{event.preventDefault();setBusy(true);setNotice('');void client.call<Preferences>('printing.saveSettings',{enabled:settings.enabled,printer:settings.printer,profile:settings.profile}).then(value=>{setSettings(value);setNotice('Preferências de impressão salvas neste terminal.');client.remember('receipt-profile',value.profile);}).catch((error:Error)=>setNotice(error.message)).finally(()=>setBusy(false));}}>
+    <label className="settings-profile">Impressora para impressão automática<select aria-label="Impressora para impressão automática" disabled={busy} value={settings.printer} onChange={event=>setSettings({...settings,printer:event.target.value})}><option value="">Selecione uma impressora</option>{settings.printers.map(printer=><option value={printer.name} key={printer.name}>{printer.displayName||printer.name}</option>)}</select></label>
+    <label className="settings-profile">Papel<select aria-label="Papel do comprovante" disabled={busy} value={settings.profile} onChange={event=>setSettings({...settings,profile:event.target.value as Preferences['profile']})}><option>A4</option><option value="80mm">80 mm</option><option value="58mm">58 mm</option></select></label>
+    <label className="printing-toggle"><input type="checkbox" checked={settings.enabled} disabled={busy||!settings.printer} onChange={event=>setSettings({...settings,enabled:event.target.checked})}/> Imprimir comprovante após cada venda</label>
+    <p>A escolha vale somente para este terminal. A impressora padrão do Windows permanece como está.</p>{settings.enabled&&!settings.available&&<p>A impressora salva está indisponível. Confira a conexão ou selecione outra impressora.</p>}
+    <button className="sales-primary" disabled={busy||!client.context?.permissions.includes('settings.manage')}>Salvar impressão</button>
+  </form>:<p>Consultando impressoras do Windows…</p>:<p>A impressão automática é configurada no aplicativo Windows.</p>}{notice&&<p role="status">{notice}</p>}</section>;
+}

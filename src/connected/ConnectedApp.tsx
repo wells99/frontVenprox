@@ -1,3 +1,4 @@
+import {useNotice} from './useFeedback';
 import {RecoveryPanel} from './RecoveryPanel';
 import { CreditView } from './CreditView';
 import {
@@ -19,6 +20,7 @@ import type { Context } from "../services/models";
 import { Checkout } from "./Checkout";
 import { ConnectedBillsArea } from "./ConnectedBillsArea";
 import { RemindersProvider } from "./ConnectedReminders";
+import { SettingsActivity } from './SettingsActivity';
 import {
   SalesView,
   CashView,
@@ -80,6 +82,7 @@ export default function ConnectedApp() {
 function OperationalApp() {
   useListNavigation();
   const loginEdited=useRef(false);
+  const [leaving,setLeaving]=useState(false);
   const [remember,setRemember]=useState(false);
   const [initialPassword,setInitialPassword]=useState(false),[newPassword,setNewPassword]=useState(''),[confirmPassword,setConfirmPassword]=useState(''),[activationCode,setActivationCode]=useState(''),[activationOpen,setActivationOpen]=useState(false);
   const [client] = useState(() => new Client({ native: window.venprox })),
@@ -92,16 +95,16 @@ function OperationalApp() {
     [invitation, setInvitation] = useState(""),
     [paired, setPaired] = useState(true),
     [collapsed, setCollapsed] = useState(false),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useNotice();
   useSyncExternalStore(client.subscribeIntentions, client.intentionSnapshot);
   const route = useSyncExternalStore(
       subscribe,
       () => window.location.hash.slice(1) || "/vendas",
     ),
-    section = route.replace(/^\//, "").split("/")[0],
+    section = route.split("?")[0]!.replace(/^\//, "").split("/")[0],
     active = navigation.find((n) => n.id === section) ?? navigation[0];
   useEffect(() => {
-    client.setAuthenticationHandler((error) => { setContext(null); if (error) setFailure(error.message); });
+    client.setAuthenticationHandler((error) => { setNotice('');setContext(null); if (error) setFailure(error.message); });
     let alive = true;
     void client
       .boot()
@@ -126,7 +129,7 @@ function OperationalApp() {
       alive = false;
       client.setAuthenticationHandler(undefined);
     };
-  }, [client]);
+  }, [client,setNotice]);
   useEffect(() => {
     if (context) return watchTerminalSession(client);
   }, [client, context]);
@@ -156,7 +159,7 @@ function OperationalApp() {
         <h1>Venprox</h1>
         <p>{client.local ? "Entrar no terminal Windows" : "Entrar na loja"}</p>
         {notice&&<p role="status">{notice}</p>}
-        {initialPassword&&<p>Defina sua senha para continuar. O administrador inicial precisa trocar a senha antes de usar o sistema.</p>}
+        {initialPassword&&<p>Defina sua senha para continuar. A senha temporária ou inicial precisa ser trocada antes de usar o sistema.</p>}
         {!client.local&&<p className="real-coverage">A web consulta o consolidado recebido e administra cadastros. Venda e caixa são operados no terminal.</p>}
         {failure && (
           <p role="alert" className="real-error">
@@ -177,6 +180,7 @@ function OperationalApp() {
               void client
                 .login(login, password)
                 .then(async (c) => {
+                  setNotice('');
                   if(client.local&&c.authorization_origin==='online'&&!client.offlineExpiresAt)setNotice('Entrada online concluída, mas o acesso offline não foi preparado. Mantenha a conexão e entre novamente para renovar a autorização. Confira a validade em Configurações → Terminal.');
                   if(client.local)try{await client.call('auth.saveRemembered',remember?{remember:true,login,password}:{remember:false})}catch{setNotice('Entrada concluída, mas não foi possível atualizar os dados lembrados neste computador.')}
                   setPassword("");
@@ -295,7 +299,7 @@ function OperationalApp() {
       <CatalogView client={client} kind="customers" />
     );
   else if (active.id === "contas-a-pagar")
-    content = client.local ? (
+    content = client.local&&has('settings.manage') ? (
       <ConnectedBillsArea client={client} active route={route} />
     ) : (
       <p className="real-notice">
@@ -304,7 +308,7 @@ function OperationalApp() {
     );
   else if (active.id === "estoque") content = <StockView client={client} />;
   else if (active.id === "relatorios")
-    content = <ReportsView client={client} />;
+    content = has('cash.adjust')?<ReportsView client={client}/>:<p>Relatórios da loja exigem gerente ou administrador.</p>;
   else if (active.id === "configuracoes")
     content = route.includes("/recuperacao") ? (
       <section className="real-page"><header className="real-heading"><h1>Recuperação de dados</h1><a href="#/configuracoes/envios">Voltar ao suporte</a></header><RecoveryPanel client={client}/></section>
@@ -318,9 +322,14 @@ function OperationalApp() {
         movimentos financeiros.
       </p>
     );
+  async function logout(){
+    try{if(client.local){const result=await client.call<{session:{id:string}|null}>('cash.getCurrent');if(result.session){setLeaving(true);return;}}await client.logout();setNotice('');setContext(null);}catch(e){setNotice(e instanceof Error?e.message:'Não foi possível consultar seu caixa. Tente novamente.');}
+  }
   const dedicatedSale=client.local&&has('sales.create')&&(route.startsWith('/vendas/nova')||route==='/caixa/abertura?retorno=venda');
   return (
     <RemindersProvider client={client} route={route}>
+    {leaving&&<div className="real-dialog-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="logout-cash-title" className="real-dialog"><h2 id="logout-cash-title">Seu caixa continua aberto</h2><p>Os movimentos permanecem em seu nome até concluir a conferência. Você poderá retomá-lo neste terminal após entrar novamente.</p><button className="sales-primary" onClick={()=>{setLeaving(false);window.location.hash='/caixa?fechar-e-sair=sim';}}>Fechar meu caixa e sair</button><button className="sales-secondary" onClick={()=>{void client.logout().then(()=>{setLeaving(false);setContext(null);}).catch((e:Error)=>setNotice(e.message));}}>Sair e manter meu caixa aberto</button><button className="sales-secondary" onClick={()=>setLeaving(false)}>Continuar trabalhando</button></section></div>}
+
     <div className={"app-shell" + (dedicatedSale ? " app-shell--sale" : collapsed ? " app-shell--collapsed" : "")}>
       <a
         className="skip-link"
@@ -345,7 +354,7 @@ function OperationalApp() {
           <span className="wordmark">Venprox</span>
         </div>
         <nav className="navigation" aria-label="Menu principal">
-          {navigation.map((n) => (
+          {navigation.filter(n=>(n.id!=='relatorios'||has('cash.adjust'))&&(n.id!=='contas-a-pagar'||has('settings.manage'))).map((n) => (
             <a
               href={"#/" + n.id}
               onClick={()=>window.scrollTo(0,0)}
@@ -366,10 +375,11 @@ function OperationalApp() {
         <div className="sidebar-footer">
           <span className="brand-symbol">V</span>
           <span className="brand-caption" title={(client.deviceCode||'')+' · '+(client.label||'Usuário autenticado')}><strong>{client.label||"Usuário autenticado"}</strong><small>{client.local?"Terminal Windows":"Consolidado da loja"}{client.deviceCode?" · "+client.deviceCode:""}</small></span>
-          <button className="sidebar-logout" title="Sair" onClick={()=>{void client.logout().then(()=>setContext(null)).catch((e:Error)=>setNotice(e.message))}}>Sair</button>
+          <button className="sidebar-logout" title="Sair" onClick={()=>void logout()}>Sair</button>
         </div>
       </aside>}
       <main className="workspace" id="conteudo" tabIndex={-1}>
+        <SettingsActivity client={client}/>
         {notice && (
           <p className="real-notice" role="status">
             {notice}

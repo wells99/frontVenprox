@@ -24,6 +24,7 @@ try{
       const readonly=['auth.getContext','auth.getRemembered','auth.warmup','device.getStatus','settings.get','sync.getStatus','sync.listConflicts','catalog.getPending','reminders.list'];
       if(readonly.includes(type))q.reads.push(type);else q.writes.push({type,body});
       if(q.fail&&type==='settings.get')return {error:{code:'SERVICE_UNAVAILABLE',retryable:true}};
+      if(type==='sales.complete')return {error:{code:'SALE_POLICY_CHANGED',retryable:false}};
       let data={};
       if(type==='auth.getContext')data={context:q.context,session_expires_at:q.context.expires_at};
       if(type==='auth.getRemembered')data={remember:false};
@@ -33,15 +34,17 @@ try{
       if(type==='sync.listConflicts')data={items:q.conflicts};
       if(type==='catalog.getPending')data={items:q.requests.filter(r=>!['confirmed','rejected'].includes(r.state)).map(r=>({intention_id:r.intention_id,entity_id:'qa-store',entity_type:'settings',base_version:r.base_version,status:r.state==='conflict'?'conflict':'pending',proposal:{stock_policy:r.requested_policy},base:null}))};
       if(type==='reminders.list')data={rules:[],occurrences:[]};
+      if(type==='catalog.search')data={items:[],next_cursor:null,scope:'local_terminal'};
       if(type==='sync.submitResolution'){
         q.decisions.push(structuredClone(body));data={id:body.intention_id};
       }
       if(type==='sync.requestRetry'){
+        while(q.holdSync)await new Promise(resolve=>setTimeout(resolve,25));
         for(const decision of q.decisions){const r=q.requests.find(r=>r.intention_id===decision.operation_id);if(r&&!r.resolution_id){r.state=decision.action==='reject_proposal'?'rejected':'confirmed';r.resolution_id=decision.intention_id;r.code=null;r.delivery_state='acknowledged';if(r.state==='confirmed'){q.store.stock_policy=decision.patch?.stock_policy??r.requested_policy;q.store.version++;}q.conflicts=q.conflicts.filter(c=>c.operation_id!==r.intention_id);q.pending=0;}}
       }
       if(type==='settings.change'){
         const proposal={intention_id:body.intention_id,entity_id:'qa-store',entity_type:'settings',base_version:body.input.expected_version,status:'pending',proposal:{stock_policy:body.input.stock_policy},base:q.store};
-        q.requests.unshift({...request,intention_id:body.intention_id,requested_policy:body.input.stock_policy,base_version:body.input.expected_version});data=proposal;
+        q.requests.unshift({...request,state:"awaiting_send",resolution_id:null,delivery_state:"pending",intention_id:body.intention_id,requested_policy:body.input.stock_policy,base_version:body.input.expected_version});data=proposal;
       }
       return {data:structuredClone(data),meta:{request_id:'qa'}};
     }});
@@ -95,16 +98,40 @@ try{
   await review.getByRole('button',{name:'Confirmar',exact:true}).click();
   await page.getByText('Confirmada',{exact:true}).first().waitFor();
   await page.waitForFunction(()=>window.__settingsQA.store.version===3);
+  await page.getByRole('button',{name:'Fechar aviso de configuração',exact:true}).click();
+  assert.equal(await page.locator('.settings-activity').count(),0);
   await page.getByRole('button',{name:'Alterar política de estoque',exact:true}).click();
   await page.getByRole('dialog').getByLabel('Política',{exact:true}).selectOption('require_stock');
+  await page.evaluate(()=>{window.__settingsQA.holdSync=true;});
   await page.getByRole('dialog').getByRole('button',{name:'Confirmar',exact:true}).dblclick();
-  await page.getByText('Política confirmada e recebida neste terminal.',{exact:true}).waitFor();
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  await page.getByRole('link',{name:/^Confirmando configuração/}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__settingsQA.store.stock_policy),'permissive');
+  await page.getByRole('link',{name:'Produtos',exact:true}).click();
+  await page.getByRole('heading',{name:'Produtos',exact:true}).waitFor();
+  await page.getByRole('link',{name:/^Confirmando configuração/}).hover();
+  await page.getByRole('tooltip').waitFor();
+  await page.screenshot({path:join(evidence,'politica-segundo-plano.png')});
+  await page.evaluate(()=>{window.__settingsQA.holdSync=false;});
+  await page.getByRole('link',{name:/^Configuração confirmada/}).waitFor();
+  await page.getByRole('link',{name:/^Configuração confirmada/}).click();
+  await page.getByRole('link',{name:/^Configuração confirmada/}).waitFor();
+  await page.waitForFunction(()=>window.__settingsQA.store.stock_policy==='require_stock');
   assert.equal(await page.evaluate(()=>window.__settingsQA.writes.filter(w=>w.type==='settings.change').length),1);
   await page.screenshot({path:join(evidence,'confirmacao-integrada.png')});
+  const badge=await page.locator('.settings-activity-pill').boundingBox(),viewport=page.viewportSize();assert.ok(badge.y>=16&&viewport.width-badge.x-badge.width>=24);
+  await page.locator('.settings-activity').waitFor({state:'hidden',timeout:10000});
+  await page.evaluate(()=>{const c=window.__settingsQA.context;localStorage.setItem(`venprox:${c.store_id}:${c.device_id}:${c.user_id}:intents`,JSON.stringify([{type:'sales.complete',key:'sale-complete',body:{intention_id:'44444444-4444-4444-8444-444444444444',input:{sale_id:'qa-draft',expected_settings_version:1}}}]));window.location.hash='/configuracoes/envios';});
+  const impediment=page.locator('dl.real-details > div').filter({has:page.getByText('Impedimentos',{exact:true})}).locator('dd');await impediment.getByText('1',{exact:true}).waitFor();
+  await page.getByText(/Há 1 tentativa local sem confirmação/).waitFor();
+  await impediment.scrollIntoViewIfNeeded();await page.screenshot({path:join(evidence,'venda-local-no-resumo.png')});
+  await page.getByRole('button',{name:'Conferir resultado',exact:true}).click();
+  await impediment.getByText('0',{exact:true}).waitFor();
+  await page.getByText(/A venda não foi concluída porque a política de estoque mudou/).waitFor();
   const final=await page.evaluate(()=>({store:window.__settingsQA.store,writes:window.__settingsQA.writes}));
   const resolution=final.writes.find(w=>w.type==='sync.submitResolution');
   assert.equal(resolution.body.expected_entity_version,2);assert.deepEqual(resolution.body.patch,{stock_policy:'permissive',strict_scope:'local_terminal'});
   assert.deepEqual(errors,[]);
-  const proof={at:new Date().toISOString(),passed:true,scope:'Interface conectada com bridge sintética, sem acesso operacional',checks:['Vigente e solicitada distintas; aguardando envio e confirmação.','Zero envios, um conflito, last_code nulo: impedimento explicado.','Falha de atualização conserva impedimentos conhecidos.','Leituras não reenviam nem resolvem operações.','Nova proposta bloqueada enquanto há uma pendente.','Revisão exclusiva de estoque mostra vigente/proposta e versões, sem campos de cadastro.','Reaplicação preserva versão e escopo local.','Salvar online integra envio, decisão e recebimento; clique duplicado não duplica proposta.','Sem erro de execução da página.']};
+  const proof={at:new Date().toISOString(),passed:true,scope:'Interface conectada com bridge sintética, sem acesso operacional',checks:['Vigente e solicitada distintas; aguardando envio e confirmação.','Zero envios, um conflito, last_code nulo: impedimento explicado.','Falha de atualização conserva impedimentos conhecidos.','Leituras não reenviam nem resolvem operações.','Nova proposta bloqueada enquanto há uma pendente.','Revisão exclusiva de estoque mostra vigente/proposta e versões, sem campos de cadastro.','Reaplicação preserva versão e escopo local.','Modal fecha durante espera remota; navegação para Produtos e tooltip continuam disponíveis; política anterior preservada até confirmação; clique duplicado não duplica proposta.','Sem erro de execução da página.']};
   await writeFile(join(evidence,'interface.json'),JSON.stringify(proof,null,2));console.log(JSON.stringify(proof,null,2));
 }finally{await browser?.close();await new Promise(done=>server.httpServer.close(done));}

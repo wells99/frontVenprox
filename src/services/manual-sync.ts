@@ -5,7 +5,7 @@ export async function syncManually(
   signal: AbortSignal,
 ): Promise<Sync> {
   await client.call("sync.requestRetry");
-  const until = Date.now() + 20000;
+  const until = Date.now() + 180000;
   while (!signal.aborted && Date.now() < until) {
     const status = await client.call<
       Sync & { retry_requested_at: string | null }

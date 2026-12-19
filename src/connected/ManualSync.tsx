@@ -1,52 +1,51 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import {useFeedback} from './useFeedback';
 import type { Client } from "../services/client";
 import { syncManually } from "../services/manual-sync";
 import { syncCycleMessage } from '../services/settings-state';
 export function ManualSync({
   client,
   onFinished,
+  disabled=false,
+  onBusyChange,
 }: {
   client: Client;
   onFinished: () => void;
+  disabled?:boolean;
+  onBusyChange?:(busy:boolean)=>void;
 }) {
-  const [busy, setBusy] = useState(false),
-    [message, setMessage] = useState(""),
+  const feedback=useFeedback(),busy=feedback.busy,message=feedback.message,
     controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(()=>{onBusyChange?.(busy);},[busy,onBusyChange]);
+  useEffect(()=>()=>onBusyChange?.(false),[onBusyChange]);
   if (!client.local) return null;
   return (
     <div className="real-manual-sync">
       <button
-        disabled={busy}
+        disabled={busy||disabled}
         onClick={() => {
-          if (busy) return;
+          if (disabled||!feedback.begin('Envio manual solicitado. Aguarde a resposta; a central pode levar até dois minutos.')) return;
           const control = new AbortController();
           controller.current = control;
-          setBusy(true);
-          setMessage(
-            "Envio manual solicitado. A agenda automática mantém sua configuração.",
-          );
           void syncManually(client, control.signal)
             .then((status) => {
               if (!control.signal.aborted) {
                 onFinished();
-                setMessage(
-                  syncCycleMessage(status),
+                feedback.finish(
+                  syncCycleMessage(status,client.visiblePending().length),
                 );
               }
             })
             .catch((error: unknown) => {
               if (!control.signal.aborted) {
                 onFinished();
-                setMessage(
+                feedback.finish(
                   error instanceof Error
                     ? error.message
                     : "Não foi possível confirmar o envio.",
                 );
               }
-            })
-            .finally(() => {
-              if (!control.signal.aborted) setBusy(false);
             });
         }}
       >

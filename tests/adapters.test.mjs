@@ -34,6 +34,32 @@ test('venda com resposta incerta mantém corpo e intenção originais, inclusive
   }
 });
 
+test('mudança de política libera somente a rejeição definitiva, recupera tentativa legada e exige nova versão',async()=>{
+  for(const type of ['sales.complete','sales.completeCredit']){
+    const cache=storage(),sent=[];
+    const bridge={[type]:async body=>{
+      sent.push(structuredClone(body));
+      if(body.input.expected_settings_version===1)return {error:{code:'SALE_POLICY_CHANGED',retryable:false}};
+      return {data:{completion:{sale:{id:body.input.sale_id}}},meta:{request_id:'policy-test'}};
+    }};
+    const client=new Client({storage:cache,native:bridge});client.context=context;
+    await assert.rejects(client.mutate(type,{input:{sale_id:'sale',expected_settings_version:1}},'sale-complete'),error=>error.code==='SALE_POLICY_CHANGED'&&/política de estoque mudou/.test(error.message));
+    assert.equal(client.pending().length,0);
+    client.remember('intents',[{type,key:'sale-complete',body:sent[0]}]);
+    const restarted=new Client({storage:cache,native:bridge});restarted.context=context;await assert.rejects(restarted.retry(restarted.pending()[0]),error=>error.code==='SALE_POLICY_CHANGED');assert.equal(restarted.pending().length,0);
+    await restarted.mutate(type,{input:{sale_id:'sale',expected_settings_version:2}},'sale-complete');assert.notEqual(sent[0].intention_id,sent[2].intention_id);assert.equal(sent[2].input.expected_settings_version,2);
+  }
+});
+test('política sem resposta definitiva mantém ID, versão e pagamento originais',async()=>{
+  const client=new Client({storage:storage(),native:{'sales.complete':async()=>({error:{code:'SALE_POLICY_CHANGED',retryable:true}})}});client.context=context;
+  await assert.rejects(client.mutate('sales.complete',{input:{sale_id:'sale',expected_settings_version:1,payments:[{applied_cents:50}]}},'sale-complete'));const frozen=structuredClone(client.pending()[0]);
+  await assert.rejects(client.mutate('sales.complete',{input:{sale_id:'sale',expected_settings_version:2,payments:[{applied_cents:50}]}},'sale-complete'),error=>error.code==='INTENTION_PENDING');assert.deepEqual(client.pending()[0],frozen);
+});
+test('item avulso recusado pela política estrita libera a tentativa para revisar os itens',async()=>{
+ const client=new Client({storage:storage(),native:{'sales.complete':async()=>({error:{code:'PRODUCT_REQUIRED',retryable:false}})}});client.context=context;
+ await assert.rejects(client.mutate('sales.complete',{input:{sale_id:'sale',expected_settings_version:2}},'sale-complete'),error=>/itens avulsos/.test(error.message));assert.equal(client.pending().length,0);
+});
+
 test('fiado: rejeição transacional permite corrigir, resposta incerta preserva intenção',async()=>{
   const cache=storage();let reject=true,lose=false;const received=new Map();
   const bridge={'credit.record':async body=>{if(reject)return {error:{code:'CREDIT_INSUFFICIENT_BALANCE',retryable:false}};received.set(body.intention_id,structuredClone(body));if(lose)throw Error('response lost');return {data:{entry:{id:body.intention_id},balance_cents:0,version:1},meta:{request_id:'test'}}}};

@@ -98,6 +98,7 @@ export type Sale = {
   operator_name?: string | null;
   session_id: string;
   local_commit_at: string;
+  credit_sale?: boolean;
   total_cents: number;
   discount_cents: number;
   customer_name: string | null;
@@ -123,6 +124,7 @@ export type Reversal = {
 };
 export type Totals = Record<Method, number>;
 export type Session = {
+  operator_name?:string;last_movement_at?:string|null;exceptional_closed_at?:string|null;exceptional_closed_by?:string|null;exceptional_close_reason?:string|null;exceptional_intention_id?:string|null;
   id: string;
   device_id: string;
   operator_id: string;
@@ -213,6 +215,8 @@ export type Report = {
   net_movement_cents: number;
   sale_count: number;
   average_ticket_cents: number | null;
+  net_receipts_cents?: number;
+  other_receipts_by_method?: Totals;
   receipts_by_method: Totals;
   refunds_by_method: Totals;
   drawer_movement_cents: number;

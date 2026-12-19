@@ -8,7 +8,7 @@ import { ReminderContext, type ApiState } from './reminder-context';
 import '../features/bills/bills.css';
 
 export function RemindersProvider({client,route,children}:{client:Client;route:string;children:ReactNode}) {
-  const data = useData(() => client.local ? client.call<ApiState>('reminders.list') : Promise.resolve({rules:[],occurrences:[]}), 'global-reminders', {keepPreviousData:true});
+  const data = useData(() => client.local&&client.context?.permissions.includes('settings.manage') ? client.call<ApiState>('reminders.list') : Promise.resolve({rules:[],occurrences:[]}), 'global-reminders', {keepPreviousData:true});
   const [now,setNow] = useState(localReminderNow), [reveal,setReveal] = useState<{id:string;version:number}>();
   const revision = useRef(0), refresh = useEffectEvent(() => { setNow(localReminderNow()); data.reload(); });
   useEffect(() => {
@@ -24,7 +24,7 @@ export function RemindersProvider({client,route,children}:{client:Client;route:s
   const identity=client.context;
   return <ReminderContext.Provider value={{data,state,now,...(reveal?{reveal}:{}),revealOccurrence}}>
     {children}
-    {client.local&&<ReminderNotice occurrences={state.occurrences} route={route}
+    {client.local&&client.context?.permissions.includes('settings.manage')&&<ReminderNotice occurrences={state.occurrences} route={route}
       storageKey={`venprox:reminders-seen:${identity?.store_id}:${identity?.device_id}:${identity?.user_id}`}
       onView={id=>{revealOccurrence(id);window.location.hash='/contas-a-pagar/ocorrencia/'+id}} />}
   </ReminderContext.Provider>;

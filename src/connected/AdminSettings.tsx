@@ -7,7 +7,7 @@ type User = {
   id: string;
   login: string;
   name: string;
-  role: "admin" | "operator";
+  role: "admin" | "manager" | "operator";
   active: boolean;
   version: number;
 };
@@ -18,18 +18,8 @@ export function AdminSettings({ client }: { client: Client }) {
   const users = client.context?.permissions.includes("users.manage"),
     devices = client.context?.permissions.includes("devices.manage");
   if (!users && !devices) return null;
-  return client.local ? (
-    <p>
-      Usuários e pareamento de terminais são administrados em Configurações na
-      versão web.
-    </p>
-  ) : (
-    <WebAdmin
-      client={client}
-      users={Boolean(users)}
-      devices={Boolean(devices)}
-    />
-  );
+  if(client.local&&client.context?.authorization_origin!=='online')return <p>Entre online como administrador para criar ou alterar usuários. Essas ações não são enfileiradas offline.</p>;
+  return <WebAdmin client={client} users={Boolean(users)} devices={!client.local&&Boolean(devices)}/>;
 }
 function WebAdmin({
   client,
@@ -86,7 +76,7 @@ function WebAdmin({
                 <tr key={u.id}>
                   <td>{u.name}</td>
                   <td>{u.login}</td>
-                  <td>{u.role === "admin" ? "Administrador" : "Operador"}</td>
+                  <td>{u.role === "admin" ? "Administrador" : u.role === "manager" ? "Gerente" : "Operador"}</td>
                   <td>{u.active ? "Ativo" : "Inativo"}</td>
                   <td>
                     <button onClick={() => open({ kind: "user", user: u })}>
@@ -188,6 +178,7 @@ function WebAdmin({
               value: action.user?.role ?? "operator",
               options: [
                 { value: "operator", label: "Operador" },
+                {value:"manager",label:"Gerente"},
                 { value: "admin", label: "Administrador" },
               ],
             },
@@ -207,8 +198,8 @@ function WebAdmin({
             {
               key: "password",
               label: action.user
-                ? "Nova senha (opcional, mínimo 12 caracteres)"
-                : "Senha (mínimo 12 caracteres)",
+                ? "Nova senha temporária (opcional, mínimo 12 caracteres)"
+                : "Senha temporária (mínimo 12 caracteres)",
               type: "password",
               optional: Boolean(action.user),
               autoComplete: "new-password",
@@ -222,7 +213,7 @@ function WebAdmin({
               operation_id: operation.current,
               name: v.name,
               role: v.role,
-              ...(v.password ? { password: v.password } : {}),
+              ...(v.password ? { password: v.password,require_password_change:true } : {}),
               ...(action.user
                 ? {
                     expected_version: action.user.version,
@@ -234,7 +225,8 @@ function WebAdmin({
               action.user ? "admin.updateUser" : "admin.createUser",
               { ...(action.user ? { id: action.user.id } : {}), input },
             );
-            data.reload();
+            if(action.user?.id===client.context?.user_id){void client.boot().catch(()=>{});return;}
+            setAction(undefined);data.reload();
           }}
         />
       )}

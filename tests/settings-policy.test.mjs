@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'vite';
 const vite=await createServer({server:{middlewareMode:true,hmr:false,ws:false},appType:'custom'});
-let Client,ServiceError,saveSettingsPolicy,finishSettingsRequest;
-try{({Client,ServiceError}=await vite.ssrLoadModule('/src/services/client.ts'));({saveSettingsPolicy,finishSettingsRequest}=await vite.ssrLoadModule('/src/services/settings-policy.ts'));}finally{await vite.close();}
+let Client,ServiceError,saveSettingsPolicy,finishSettingsRequest,settingsActivity,dismissSettingsActivity,reportSettingsActivity;
+try{({Client,ServiceError}=await vite.ssrLoadModule('/src/services/client.ts'));({saveSettingsPolicy,finishSettingsRequest}=await vite.ssrLoadModule('/src/services/settings-policy.ts'));({settingsActivity,dismissSettingsActivity,reportSettingsActivity}=await vite.ssrLoadModule('/src/services/settings-activity.ts'));}finally{await vite.close();}
 const context={store_id:'qa',device_id:'terminal',user_id:'admin',authorization_origin:'online',expires_at:'2099-01-01',permissions:['catalog.write','settings.manage','recovery.manage','users.manage']};
 function fixture(){
  const memory=new Map(),storage={getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,v),removeItem:k=>memory.delete(k)};
@@ -17,8 +17,31 @@ function fixture(){
  };
  const native=Object.fromEntries(Object.entries(handlers).map(([key,fn])=>[key,async body=>({data:structuredClone(await fn(body)),meta:{request_id:'qa'}})]));
  const create=()=>{const c=new Client({native,storage});c.context={...context};return c;};
- return {s,client:create(),create};
+ return {s,client:create(),create,native};
 }
+
+const settle=async(client)=>{for(let i=0;i<100&&settingsActivity(client)?.state==='running';i++)await new Promise(r=>setTimeout(r,10));assert.notEqual(settingsActivity(client)?.state,'running');};
+test('fechar aviso só remove a atividade exibida; timer antigo não apaga nova solicitação',()=>{
+ const {client,s}=fixture();reportSettingsActivity(client,'done','Concluída');const previous=settingsActivity(client);reportSettingsActivity(client,'running','Nova solicitação');dismissSettingsActivity(client,previous);assert.equal(settingsActivity(client).state,'running');
+ const current=settingsActivity(client);dismissSettingsActivity(client,current);assert.equal(settingsActivity(client),undefined);assert.equal(s.remote.size,0);assert.equal(s.store.version,1);
+});
+test('modal pode fechar após gravação local enquanto a central aguarda, sem anunciar aplicação nem duplicar solicitação',async()=>{
+ const {s,client,native}=fixture();let release;const gate=new Promise(r=>{release=r;}),original=native['sync.requestRetry'];native['sync.requestRetry']=async body=>{await gate;return original(body);};
+ const message=await Promise.race([saveSettingsPolicy(client,'require_stock',1,{background:true}),new Promise((_,reject)=>setTimeout(()=>reject(Error('salvamento bloqueado pela rede')),1000))]);
+ assert.match(message,/segundo plano/);assert.equal(s.saves.size,1);assert.equal(s.store.stock_policy,'permissive');assert.equal(settingsActivity(client).state,'running');
+ await assert.rejects(saveSettingsPolicy(client,'permissive',1,{background:true}),e=>e.code==='SETTINGS_ACTION_BUSY');
+ release();await settle(client);assert.equal(s.store.stock_policy,'require_stock');assert.equal(settingsActivity(client).state,'done');assert.equal(s.remote.size,1);
+});
+test('falha remota em segundo plano preserva proposta e retomada usa a mesma intenção',async()=>{
+ const {s,client}=fixture();s.offline=true;await saveSettingsPolicy(client,'require_stock',1,{background:true});await settle(client);
+ assert.equal(settingsActivity(client).state,'pending');assert.equal(s.store.stock_policy,'permissive');const id=s.proposal.intention_id;
+ s.offline=false;await finishSettingsRequest(client,id,undefined,{background:true});await settle(client);assert.equal(s.saves.size,1);assert.equal(s.remote.size,1);assert.equal(settingsActivity(client).state,'done');
+});
+test('trocar de sessão durante espera não confirma configuração com o usuário novo',async()=>{
+ const {s,client,native}=fixture();let release;const gate=new Promise(r=>{release=r;}),original=native['sync.requestRetry'];native['sync.requestRetry']=async body=>{await gate;return original(body);};
+ await saveSettingsPolicy(client,'require_stock',1,{background:true});client.context={...context,user_id:'outro-admin'};release();await new Promise(r=>setTimeout(r,30));
+ assert.equal(s.remote.size,0);assert.equal(s.store.stock_policy,'permissive');assert.equal(settingsActivity(client),undefined);
+});
 test('online integra salvar, enviar, confirmar e receber; permite voltar ao permissivo',async()=>{const {s,client}=fixture();assert.match(await saveSettingsPolicy(client,'require_stock',1),/confirmada e recebida/);assert.equal(s.store.version,2);assert.equal(s.store.stock_policy,'require_stock');assert.match(await saveSettingsPolicy(client,'permissive',2),/confirmada e recebida/);assert.equal(s.store.version,3);assert.equal(s.store.stock_policy,'permissive');assert.equal(s.remote.size,2);});
 test('offline preserva política, impede nova proposta e conclui após login online',async()=>{const {s,client}=fixture();client.context={...context,authorization_origin:'offline'};assert.match(await saveSettingsPolicy(client,'require_stock',1),/preservada/);assert.equal(s.remote.size,0);assert.equal(s.store.stock_policy,'permissive');await assert.rejects(saveSettingsPolicy(client,'permissive',1),e=>e.code==='SETTINGS_PROPOSAL_PENDING');client.context=context;assert.match(await finishSettingsRequest(client,s.proposal.intention_id),/confirmada e recebida/);});
 test('resposta local perdida retoma o mesmo ID, versão e política apesar de novos valores',async()=>{const {s,client,create}=fixture();s.loseSave=true;await assert.rejects(saveSettingsPolicy(client,'require_stock',1));const frozen=structuredClone(client.pending()[0]);await saveSettingsPolicy(create(),'permissive',99);assert.deepEqual(s.calls.filter(c=>c[0]==='save')[1][1],frozen.body);assert.equal(s.saves.size,1);assert.equal(s.store.stock_policy,'require_stock');});
